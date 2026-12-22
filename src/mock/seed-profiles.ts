@@ -278,7 +278,7 @@ export const demoCast: SeedProfile = {
         fundingMode: "PULL",
         status: "RETURNED",
         sendTxHash: "0xc0a1e0070000000000000000000000000000000000000000000000000000cafe",
-        failureReason: "Returned by the receiving bank: beneficiary name mismatch",
+        failureReason: "RETURNED_BY_BANK",
         requestedAt: "2026-08-12T14:20:00Z",
         // Management twin: the return carries the provider's reference; no
         // reconciliationState is seeded - the management plane computes it,
@@ -313,7 +313,7 @@ export const demoCast: SeedProfile = {
         // Seeds carry the MASKED value only - the platform never returns a
         // stored secret, so a plausible plaintext here would teach a lie.
         authenticationMethod: {
-          type: "ApiKeyAuthenticationMethod",
+          type: "API_KEY",
           headerName: "X-Api-Key",
           apiKey: "••••7f3a",
         },

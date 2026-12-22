@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VenlyFinanceClient, VenlyApiError, VenlyAuthError } from "../dist/esm/index.js";
-import { mockFetch, jsonResponse, tokenResponse, clientOptions } from "./helpers.mjs";
+import { mockFetch, jsonResponse, tokenResponse, clientOptions, requested } from "./helpers.mjs";
 
 test("auth: token is fetched once and reused across requests", async () => {
   const fetch = mockFetch(() => jsonResponse({ success: true, result: { id: "p1" } }));
@@ -17,7 +17,7 @@ test("auth: token is fetched once and reused across requests", async () => {
 });
 
 test("auth: concurrent first requests single-flight the token fetch", async () => {
-  const fetch = mockFetch(() => jsonResponse({ success: true, result: { id: "p1" } }));
+  const fetch = mockFetch((url) => requested(url));
   const client = new VenlyFinanceClient(clientOptions(fetch));
 
   await Promise.all([
@@ -32,7 +32,7 @@ test("auth: concurrent first requests single-flight the token fetch", async () =
 test("auth: expired token is refreshed before the next request", async () => {
   // expires_in below the 30s skew floor => refreshAfter ~5s in the future is
   // still cached; use expiresIn 0 to force refresh on every call.
-  const fetch = mockFetch(() => jsonResponse({ success: true, result: { id: "p1" } }), {
+  const fetch = mockFetch((url) => requested(url), {
     tokens: (n) => tokenResponse({ token: `tok-${n}`, expiresIn: -10 }),
   });
   const client = new VenlyFinanceClient(clientOptions(fetch));
@@ -54,7 +54,7 @@ test("auth: token endpoint failure throws VenlyAuthError", async () => {
 });
 
 test("auth: a token response without access_token throws at the auth boundary and caches nothing", async () => {
-  const fetch = mockFetch(() => jsonResponse({ success: true, result: { id: "p1" } }), {
+  const fetch = mockFetch((url) => requested(url), {
     tokens: (n) => (n === 1 ? jsonResponse({ expires_in: 300 }) : tokenResponse({ token: "tok-real" })),
   });
   const client = new VenlyFinanceClient(clientOptions(fetch));
@@ -96,7 +96,7 @@ test("auth: a non-numeric expires_in falls back to the default lifetime", async 
   // A value JavaScript cannot coerce: the old code did `"soon" - 30`, got NaN, and
   // refetched the token on every call. (A numeric-looking string like "300" would
   // coerce and pass on the old code too, so it proves nothing.)
-  const fetch = mockFetch(() => jsonResponse({ success: true, result: { id: "p1" } }), {
+  const fetch = mockFetch((url) => requested(url), {
     tokens: () => jsonResponse({ access_token: "tok-1", expires_in: "soon" }),
   });
   const client = new VenlyFinanceClient(clientOptions(fetch));
@@ -138,8 +138,10 @@ test("idempotency: caller-provided key wins and is stable across retries", async
   });
   const client = new VenlyFinanceClient(clientOptions(fetch, { maxAttempts: 3 }));
 
-  await client.parties.create(
-    { partyType: "INDIVIDUAL", firstName: "A", lastName: "B" },
+  // A transfer: the API deduplicates it, so it may be sent again.
+  await client.transfers.createCrypto(
+    "acc-1",
+    { receiverAccountId: "acc-2", chain: "BASE", asset: "USDC", amount: 25 },
     { idempotencyKey: "my-key-1" },
   );
 

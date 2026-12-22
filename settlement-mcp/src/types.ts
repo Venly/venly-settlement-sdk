@@ -10,6 +10,7 @@
 import type {
   FinanceComponents,
   FundflowComponents,
+  WalletBalance,
 } from "@venlyfinance/sdk";
 import type { VenlyEnvironment } from "./constants.js";
 
@@ -17,14 +18,13 @@ type FinanceSchemas = FinanceComponents["schemas"];
 type FundflowSchemas = FundflowComponents["schemas"];
 
 // Contract 1.3.0 (QA) renamed the read schemas; the MCP keeps its established
-// names. `Wallet` is the account's per-asset balance row – the wallet wrapper
-// left the public contract.
+// names. `Wallet` is the account's per-asset balance row, not the API's wallet.
 export type AddressInput = FinanceSchemas["AddressDto"];
 export type Party = FinanceSchemas["PartyDto"];
 export type CreatePartyInput = FinanceSchemas["CreatePartyRequest"];
 export type Account = FinanceSchemas["AccountListItemDto"];
 export type CreateAccountInput = FinanceSchemas["CreateAccountRequest"];
-export type Wallet = FinanceSchemas["WalletBalanceDto"];
+export type Wallet = WalletBalance;
 export type VirtualBankAccount = FinanceSchemas["VirtualBankAccountResponse"];
 export type CreateVirtualBankAccountInput =
   FinanceSchemas["CreateVirtualBankAccountRequest"];

@@ -5,8 +5,8 @@
   "title": "Console decision block",
   "description": "Evidence, ceremony and audit trail for one decision: an evidence stack whose omissions are a first-class prop type, a reason input badged as a console note when no operation carries it, an optimistic-locking decision form whose conflict state means re-decide rather than retry, a platform-seat section boundary, and two parallel timeline columns - the decision chain beside money movement.",
   "dependencies": [
-    "@venlyfinance/react@^0.6.0",
-    "@venlyfinance/sdk@^0.7.0",
+    "@venlyfinance/react@^0.7.0",
+    "@venlyfinance/sdk@^0.9.0",
     "@tanstack/react-query@^5.0.0"
   ],
   "registryDependencies": [

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0 – unreleased
+
+- **A send that ended without an answer can be confirmed again.** After a lost connection
+  the flow was stuck in `failed`, `confirm()` did nothing, and composing the transfer anew
+  created a new idempotency key: a second payment if the first had gone through. The
+  `failed` state now has `unresolved`, and `confirm()` repeats the same request under the
+  same key. It stays unresolved when a later attempt is refused, because "insufficient
+  funds" can be the first payment having spent them. `stage()` returns false meanwhile,
+  and also while a submission is running.
+- `poll-timeout` is not unresolved: the transfer exists and is still pending. Follow
+  `transfer.id` instead of sending again.
+- The staged request is a copy, so changing your draft object no longer changes what
+  `confirm()` sends.
+- `mayHaveGoneThrough(error)` and `stillUnresolved(before, error)` answer the same
+  question for your own mutations.
+- A poll that answers after `reset()` no longer brings the old transfer back.
+- `reset()` is ignored while a submission is running, so its answer is never dropped. An
+  answer that arrives while the component is unmounted is there when it mounts again.
+- Works with `@venlyfinance/sdk` 0.8.2 and 0.9. Use 0.9: on 0.8 `useRequestPayout` and
+  `useCreateVirtualBankAccount` resolve to `undefined`.
+
 ## 0.1.0
 
 Initial release.

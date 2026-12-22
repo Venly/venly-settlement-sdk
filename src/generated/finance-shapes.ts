@@ -9,10 +9,256 @@ export interface RequestShape {
 }
 
 export const financeRequestShapes: Record<string, RequestShape> = {
-  "PUT /webhooks/{webhookId}": {
+  "POST /parties": {
     "required": [
-      "authenticationMethod",
-      "url"
+      "partyType"
+    ],
+    "properties": {
+      "partyType": null,
+      "externalId": null,
+      "firstName": null,
+      "lastName": null,
+      "name": null,
+      "vatNumber": null,
+      "email": null,
+      "address": [
+        "addressLine1",
+        "addressLine2",
+        "city",
+        "state",
+        "postalCode",
+        "country"
+      ],
+      "sumsubToken": null
+    }
+  },
+  "PATCH /parties/{partyId}": {
+    "required": [
+      "version"
+    ],
+    "properties": {
+      "version": null,
+      "firstName": null,
+      "lastName": null,
+      "name": null,
+      "vatNumber": null,
+      "email": null,
+      "address": [
+        "addressLine1",
+        "addressLine2",
+        "city",
+        "state",
+        "postalCode",
+        "country"
+      ]
+    }
+  },
+  "POST /accounts": {
+    "required": [
+      "externalId",
+      "chain"
+    ],
+    "properties": {
+      "externalId": null,
+      "name": null,
+      "chain": null,
+      "address": null,
+      "partyId": null,
+      "party": [
+        "partyType",
+        "externalId",
+        "firstName",
+        "lastName",
+        "name",
+        "vatNumber",
+        "email",
+        "address",
+        "sumsubToken"
+      ],
+      "cardProviderReference": [
+        "type",
+        "referenceId"
+      ],
+      "kycStatus": null
+    }
+  },
+  "POST /accounts/{accountId}/party-roles": {
+    "required": [
+      "partyId",
+      "roleType"
+    ],
+    "properties": {
+      "partyId": null,
+      "roleType": null
+    }
+  },
+  "POST /accounts/{accountId}/virtual-bank-accounts": {
+    "required": [
+      "name",
+      "inCurrency",
+      "targetCryptocurrency",
+      "idempotencyKey"
+    ],
+    "properties": {
+      "name": null,
+      "inCurrency": null,
+      "targetCryptocurrency": null,
+      "idempotencyKey": null,
+      "ownershipProof": [
+        "walletAddress",
+        "blockchain",
+        "message",
+        "signature"
+      ]
+    }
+  },
+  "POST /accounts/{accountId}/virtual-bank-accounts/prepare": {
+    "required": [
+      "walletAddress",
+      "blockchain"
+    ],
+    "properties": {
+      "walletAddress": null,
+      "blockchain": null
+    }
+  },
+  "POST /accounts/{accountId}/fiat-to-crypto/payment-sessions": {
+    "required": [
+      "inAmount",
+      "inCurrency",
+      "outCryptocurrency",
+      "callbackUrl",
+      "idempotencyKey"
+    ],
+    "properties": {
+      "inAmount": null,
+      "inCurrency": null,
+      "outCryptocurrency": null,
+      "callbackUrl": null,
+      "successRedirectUrl": null,
+      "failureRedirectUrl": null,
+      "externalRef": null,
+      "idempotencyKey": null,
+      "metadata": null
+    }
+  },
+  "POST /accounts/{senderAccountId}/transfers/fiat": {
+    "required": [
+      "currency",
+      "amount",
+      "idempotencyKey"
+    ],
+    "properties": {
+      "receiverAccountId": null,
+      "receiverExternalId": null,
+      "currency": null,
+      "chain": null,
+      "asset": null,
+      "amount": null,
+      "description": null,
+      "merchantReference": null,
+      "idempotencyKey": null
+    }
+  },
+  "POST /accounts/{senderAccountId}/transfers/crypto": {
+    "required": [
+      "chain",
+      "asset",
+      "amount",
+      "idempotencyKey"
+    ],
+    "properties": {
+      "receiverAccountId": null,
+      "receiverExternalId": null,
+      "chain": null,
+      "asset": null,
+      "amount": null,
+      "description": null,
+      "merchantReference": null,
+      "idempotencyKey": null
+    }
+  },
+  "POST /accounts/{accountId}/wallets/{walletId}/permits": {
+    "required": [
+      "supportedAssetId",
+      "signature"
+    ],
+    "properties": {
+      "supportedAssetId": null,
+      "signature": [
+        "v",
+        "r",
+        "s"
+      ]
+    }
+  },
+  "POST /parties/{partyId}/payout-bank-accounts": {
+    "required": [
+      "rail",
+      "fiatCurrency",
+      "label",
+      "accountHolderName",
+      "railDetails",
+      "bankName",
+      "bankAddress"
+    ],
+    "properties": {
+      "rail": null,
+      "fiatCurrency": null,
+      "label": null,
+      "accountHolderName": null,
+      "railDetails": null,
+      "bankName": null,
+      "bankAddress": [
+        "street1",
+        "city",
+        "region",
+        "postalCode",
+        "country"
+      ],
+      "beneficiaryEmail": null,
+      "beneficiaryPhoneNumber": null
+    }
+  },
+  "POST /accounts/{accountId}/payout-routes": {
+    "required": [
+      "payoutBankAccountId",
+      "depositAsset"
+    ],
+    "properties": {
+      "payoutBankAccountId": null,
+      "depositAsset": [
+        "chain",
+        "name"
+      ]
+    }
+  },
+  "POST /accounts/{accountId}/payout-routes/{routeId}/ownership-proof/complete": {
+    "required": [
+      "message",
+      "signature"
+    ],
+    "properties": {
+      "message": null,
+      "signature": null
+    }
+  },
+  "POST /accounts/{accountId}/payouts": {
+    "required": [
+      "payoutRouteId",
+      "cryptoAmount",
+      "idempotencyKey"
+    ],
+    "properties": {
+      "payoutRouteId": null,
+      "cryptoAmount": null,
+      "idempotencyKey": null
+    }
+  },
+  "POST /webhooks": {
+    "required": [
+      "url",
+      "authenticationMethod"
     ],
     "properties": {
       "url": null,
@@ -20,15 +266,31 @@ export const financeRequestShapes: Record<string, RequestShape> = {
       "authenticationMethod": null
     }
   },
-  "POST /webhooks": {
+  "PUT /webhooks/{webhookId}": {
     "required": [
-      "authenticationMethod",
-      "url"
+      "url",
+      "authenticationMethod"
     ],
     "properties": {
       "url": null,
       "name": null,
       "authenticationMethod": null
+    }
+  },
+  "POST /api-credentials": {
+    "required": [
+      "name"
+    ],
+    "properties": {
+      "name": null
+    }
+  },
+  "PUT /api-credentials/{clientId}/status": {
+    "required": [
+      "status"
+    ],
+    "properties": {
+      "status": null
     }
   },
   "POST /payment-requests": {
@@ -129,197 +391,6 @@ export const financeRequestShapes: Record<string, RequestShape> = {
       "idempotencyKey": null
     }
   },
-  "POST /parties": {
-    "required": [
-      "partyType"
-    ],
-    "properties": {
-      "partyType": null,
-      "externalId": null,
-      "firstName": null,
-      "lastName": null,
-      "name": null,
-      "vatNumber": null,
-      "address": [
-        "addressLine1",
-        "addressLine2",
-        "city",
-        "state",
-        "postalCode",
-        "country"
-      ],
-      "sumsubToken": null
-    }
-  },
-  "POST /parties/{partyId}/payout-bank-accounts": {
-    "required": [],
-    "properties": {
-      "rail": null,
-      "fiatCurrency": null,
-      "label": null,
-      "accountHolderName": null,
-      "beneficiaryEmail": null,
-      "beneficiaryPhoneNumber": null,
-      "railDetails": [
-        "accountNumber",
-        "abaRoutingNumber",
-        "accountType",
-        "iban",
-        "bic"
-      ],
-      "bankName": null,
-      "bankAddress": [
-        "street1",
-        "city",
-        "region",
-        "postalCode",
-        "country"
-      ]
-    }
-  },
-  "POST /accounts": {
-    "required": [
-      "chain",
-      "externalId"
-    ],
-    "properties": {
-      "externalId": null,
-      "name": null,
-      "chain": null,
-      "address": null,
-      "kycStatus": null,
-      "partyId": null,
-      "party": [
-        "partyType",
-        "externalId",
-        "firstName",
-        "lastName",
-        "name",
-        "vatNumber",
-        "address",
-        "sumsubToken"
-      ],
-      "cardProviderReference": [
-        "type",
-        "referenceId"
-      ]
-    }
-  },
-  "POST /accounts/{senderAccountId}/transfers/fiat": {
-    "required": [
-      "amount",
-      "currency",
-      "idempotencyKey"
-    ],
-    "properties": {
-      "receiverAccountId": null,
-      "receiverExternalId": null,
-      "chain": null,
-      "asset": null,
-      "currency": null,
-      "amount": null,
-      "description": null,
-      "merchantReference": null,
-      "idempotencyKey": null
-    }
-  },
-  "POST /accounts/{senderAccountId}/transfers/crypto": {
-    "required": [
-      "amount",
-      "asset",
-      "chain",
-      "idempotencyKey"
-    ],
-    "properties": {
-      "receiverAccountId": null,
-      "receiverExternalId": null,
-      "chain": null,
-      "asset": null,
-      "amount": null,
-      "description": null,
-      "merchantReference": null,
-      "idempotencyKey": null
-    }
-  },
-  "POST /accounts/{accountId}/wallets/{walletId}/permits": {
-    "required": [
-      "signature",
-      "supportedAssetId"
-    ],
-    "properties": {
-      "supportedAssetId": null,
-      "signature": [
-        "v",
-        "r",
-        "s"
-      ]
-    }
-  },
-  "POST /accounts/{accountId}/virtual-bank-accounts": {
-    "required": [
-      "idempotencyKey",
-      "inCurrency",
-      "name",
-      "targetCryptocurrency"
-    ],
-    "properties": {
-      "name": null,
-      "inCurrency": null,
-      "targetCryptocurrency": null,
-      "idempotencyKey": null,
-      "ownershipProof": [
-        "walletAddress",
-        "blockchain",
-        "message",
-        "signature"
-      ]
-    }
-  },
-  "POST /accounts/{accountId}/virtual-bank-accounts/prepare": {
-    "required": [
-      "blockchain",
-      "walletAddress"
-    ],
-    "properties": {
-      "walletAddress": null,
-      "blockchain": null
-    }
-  },
-  "POST /accounts/{accountId}/payouts": {
-    "required": [
-      "cryptoAmount",
-      "idempotencyKey",
-      "payoutRouteId"
-    ],
-    "properties": {
-      "payoutRouteId": null,
-      "cryptoAmount": null,
-      "idempotencyKey": null
-    }
-  },
-  "POST /accounts/{accountId}/payout-routes": {
-    "required": [
-      "depositAsset",
-      "payoutBankAccountId"
-    ],
-    "properties": {
-      "payoutBankAccountId": null,
-      "depositAsset": [
-        "chain",
-        "name"
-      ]
-    }
-  },
-  "POST /accounts/{accountId}/payout-routes/{routeId}/ownership-proof/complete": {
-    "required": [
-      "message",
-      "signature"
-    ],
-    "properties": {
-      "message": null,
-      "signature": null
-    }
-  },
   "POST /accounts/{accountId}/payment-requests": {
     "required": [
       "amount",
@@ -336,36 +407,6 @@ export const financeRequestShapes: Record<string, RequestShape> = {
       "idempotencyKey": null
     }
   },
-  "POST /accounts/{accountId}/party-roles": {
-    "required": [
-      "partyId",
-      "roleType"
-    ],
-    "properties": {
-      "partyId": null,
-      "roleType": null
-    }
-  },
-  "POST /accounts/{accountId}/fiat-to-crypto/payment-sessions": {
-    "required": [
-      "callbackUrl",
-      "idempotencyKey",
-      "inAmount",
-      "inCurrency",
-      "outCryptocurrency"
-    ],
-    "properties": {
-      "inAmount": null,
-      "inCurrency": null,
-      "outCryptocurrency": null,
-      "successRedirectUrl": null,
-      "failureRedirectUrl": null,
-      "callbackUrl": null,
-      "externalRef": null,
-      "idempotencyKey": null,
-      "metadata": null
-    }
-  },
   "PATCH /payment-requests/{paymentRequestId}": {
     "required": [
       "currency",
@@ -377,99 +418,45 @@ export const financeRequestShapes: Record<string, RequestShape> = {
       "idempotencyKey": null,
       "adjustAmountBy": null
     }
-  },
-  "PATCH /parties/{partyId}": {
-    "required": [
-      "version"
-    ],
-    "properties": {
-      "firstName": null,
-      "lastName": null,
-      "name": null,
-      "vatNumber": null,
-      "address": [
-        "addressLine1",
-        "addressLine2",
-        "city",
-        "state",
-        "postalCode",
-        "country"
-      ],
-      "version": null
-    }
   }
 };
 
 /** Fields the success envelope's result schema actually declares, per route. */
 export const financeResponseShapes: Record<string, string[]> = {
-  "PUT /webhooks/{webhookId}": [
-    "id",
-    "url",
-    "name",
-    "authenticationMethod",
-    "status"
-  ],
-  "POST /webhooks": [
-    "id",
-    "url",
-    "name",
-    "authenticationMethod",
-    "status"
-  ],
-  "POST /webhooks/{webhookId}/ping": [
-    "pagination",
-    "sort",
-    "success",
-    "result",
-    "errors"
-  ],
-  "POST /payment-requests": [
-    "createdResourceId",
-    "response"
-  ],
-  "PATCH /payment-requests": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /payment-requests/{paymentRequestId}/shortfall-resolution": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /payment-requests/{paymentRequestId}/settlements": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /payment-requests/{paymentRequestId}/reversal": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /payment-requests/shortfall-resolution": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /payment-requests/settlements": [
-    "index",
-    "idempotencyKey",
-    "paymentRequestReference",
-    "status",
-    "paymentRequest"
-  ],
-  "POST /payment-requests/reversals": [
-    "createdResourceId",
-    "response"
-  ],
   "POST /parties": [
     "id",
     "externalId",
     "partyType",
     "status",
-    "address",
     "firstName",
     "lastName",
     "kycStatus",
     "name",
     "vatNumber",
     "kybStatus",
+    "partnerTermsStatus",
+    "partnerOnboardingStatus",
+    "email",
+    "address",
+    "createdAt",
+    "updatedAt",
+    "version"
+  ],
+  "PATCH /parties/{partyId}": [
+    "id",
+    "externalId",
+    "partyType",
+    "status",
+    "firstName",
+    "lastName",
+    "kycStatus",
+    "name",
+    "vatNumber",
+    "kybStatus",
+    "partnerTermsStatus",
+    "partnerOnboardingStatus",
+    "email",
+    "address",
     "createdAt",
     "updatedAt",
     "version"
@@ -479,21 +466,16 @@ export const financeResponseShapes: Record<string, string[]> = {
     "verificationUrl",
     "status"
   ],
-  "POST /parties/{partyId}/payout-bank-accounts": [
-    "id",
+  "POST /parties/{partyId}/kyc-status/completion-link": [
     "partyId",
-    "rail",
-    "fiatCurrency",
-    "label",
-    "accountHolderName",
-    "details",
-    "bankName",
-    "beneficiaryEmail",
-    "beneficiaryPhoneNumber",
-    "bankAddress",
-    "status",
-    "createdAt",
-    "updatedAt"
+    "requiredAction",
+    "completionUrl",
+    "expiresAt"
+  ],
+  "POST /parties/{partyId}/partner-terms/link": [
+    "partyId",
+    "consentUrl",
+    "expiresAt"
   ],
   "POST /accounts": [
     "id",
@@ -502,7 +484,59 @@ export const financeResponseShapes: Record<string, string[]> = {
     "kycStatus",
     "status",
     "createdAt",
-    "version"
+    "version",
+    "verification"
+  ],
+  "POST /accounts/{accountId}/party-roles": [
+    "partyId",
+    "roleType",
+    "status",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /accounts/{accountId}/virtual-bank-accounts": [
+    "id",
+    "accountId",
+    "bankAccountType",
+    "name",
+    "status",
+    "providerClosureStatus",
+    "currency",
+    "targetCryptocurrency",
+    "iban",
+    "bic",
+    "accountNumber",
+    "routingNumber",
+    "bankName",
+    "beneficiaryName",
+    "referenceCode",
+    "depositRails",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /accounts/{accountId}/virtual-bank-accounts/prepare": [
+    "walletAddress",
+    "blockchain",
+    "message",
+    "signedOnUtc"
+  ],
+  "POST /accounts/{accountId}/fiat-to-crypto/payment-sessions": [
+    "id",
+    "accountId",
+    "status",
+    "inAmount",
+    "inCurrency",
+    "outCryptocurrency",
+    "paymentUrl",
+    "externalRef",
+    "walletId",
+    "blockchainTxId",
+    "cancellable",
+    "expiresAt",
+    "metadata",
+    "idempotencyKey",
+    "createdAt",
+    "updatedAt"
   ],
   "POST /accounts/{senderAccountId}/transfers/fiat": [
     "id",
@@ -553,19 +587,21 @@ export const financeResponseShapes: Record<string, string[]> = {
     "verificationExpiresAt",
     "assets"
   ],
-  "POST /accounts/{accountId}/virtual-bank-accounts": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /accounts/{accountId}/virtual-bank-accounts/prepare": [
-    "walletAddress",
-    "blockchain",
-    "message",
-    "signedOnUtc"
-  ],
-  "POST /accounts/{accountId}/payouts": [
-    "createdResourceId",
-    "response"
+  "POST /parties/{partyId}/payout-bank-accounts": [
+    "id",
+    "partyId",
+    "rail",
+    "fiatCurrency",
+    "label",
+    "accountHolderName",
+    "details",
+    "beneficiaryEmail",
+    "beneficiaryPhoneNumber",
+    "bankName",
+    "bankAddress",
+    "status",
+    "createdAt",
+    "updatedAt"
   ],
   "POST /accounts/{accountId}/payout-routes": [
     "id",
@@ -591,53 +627,278 @@ export const financeResponseShapes: Record<string, string[]> = {
     "createdAt",
     "updatedAt"
   ],
-  "POST /accounts/{accountId}/payment-requests": [
-    "createdResourceId",
-    "response"
-  ],
-  "POST /accounts/{accountId}/party-roles": [
-    "partyId",
-    "roleType",
+  "POST /accounts/{accountId}/payouts": [
+    "id",
+    "accountId",
+    "payoutRoute",
+    "rail",
+    "cryptoAmount",
+    "settledFiatAmount",
+    "fundingMode",
     "status",
+    "sendTxHash",
+    "requestedAt",
+    "completedAt",
+    "failureReason"
+  ],
+  "POST /webhooks": [
+    "id",
+    "url",
+    "name",
+    "authenticationMethod",
+    "status"
+  ],
+  "PUT /webhooks/{webhookId}": [
+    "id",
+    "url",
+    "name",
+    "authenticationMethod",
+    "status"
+  ],
+  "POST /parties/{partyId}/partner-onboarding": [
+    "partyId",
+    "status",
+    "requiredActions"
+  ],
+  "POST /accounts/{accountId}/virtual-bank-accounts/{virtualBankAccountId}/close": [
+    "id",
+    "accountId",
+    "bankAccountType",
+    "name",
+    "status",
+    "providerClosureStatus",
+    "currency",
+    "targetCryptocurrency",
+    "iban",
+    "bic",
+    "accountNumber",
+    "routingNumber",
+    "bankName",
+    "beneficiaryName",
+    "referenceCode",
+    "depositRails",
     "createdAt",
     "updatedAt"
   ],
-  "POST /accounts/{accountId}/fiat-to-crypto/payment-sessions": [
+  "POST /api-credentials": [
+    "clientId",
+    "name",
+    "secret",
+    "status",
+    "createdAt",
+    "lastRotatedAt"
+  ],
+  "POST /api-credentials/{clientId}/secret": [
+    "clientId",
+    "name",
+    "secret",
+    "status",
+    "createdAt",
+    "lastRotatedAt"
+  ],
+  "PUT /api-credentials/{clientId}/status": [
+    "clientId",
+    "name",
+    "status",
+    "createdAt",
+    "lastRotatedAt"
+  ],
+  "POST /webhooks/{webhookId}/deliveries/{deliveryId}/resend": [
+    "id",
+    "eventType",
+    "notificationId",
+    "status",
+    "attempts",
+    "nextRetryAt",
+    "createdAt",
+    "updatedAt",
+    "deliveredAt"
+  ],
+  "POST /payment-requests": [
     "id",
     "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
     "status",
-    "inAmount",
-    "inCurrency",
-    "outCryptocurrency",
-    "paymentUrl",
-    "externalRef",
-    "walletId",
-    "blockchainTxId",
-    "cancellable",
-    "expiresAt",
-    "metadata",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "PATCH /payment-requests": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /payment-requests/{paymentRequestId}/shortfall-resolution": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /payment-requests/{paymentRequestId}/settlements": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /payment-requests/{paymentRequestId}/reversal": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /payment-requests/shortfall-resolution": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /payment-requests/settlements": [
+    "index",
     "idempotencyKey",
+    "paymentRequestReference",
+    "status",
+    "paymentRequest"
+  ],
+  "POST /payment-requests/reversals": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
+    "createdAt",
+    "updatedAt"
+  ],
+  "POST /accounts/{accountId}/payment-requests": [
+    "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
+    "externalId",
+    "description",
+    "status",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
     "createdAt",
     "updatedAt"
   ],
   "PATCH /payment-requests/{paymentRequestId}": [
-    "createdResourceId",
-    "response"
-  ],
-  "PATCH /parties/{partyId}": [
     "id",
+    "accountId",
+    "amount",
+    "originalAmount",
+    "settlementAmount",
+    "settledAmount",
+    "shortfallAmount",
+    "settledAt",
+    "currency",
     "externalId",
-    "partyType",
+    "description",
     "status",
-    "address",
-    "firstName",
-    "lastName",
-    "kycStatus",
-    "name",
-    "vatNumber",
-    "kybStatus",
+    "reversalReason",
+    "reversalDescription",
+    "reversedAt",
+    "executions",
     "createdAt",
-    "updatedAt",
-    "version"
+    "updatedAt"
   ]
 };

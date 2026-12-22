@@ -9,6 +9,10 @@ npm install
 npm run dev     # opens on http://localhost:4310
 ```
 
+The kit's sources in this repository can be ahead of the published packages. If a build
+says something is "not exported by @venlyfinance/react", use the packages from this
+checkout: `bash ../../scripts/use-workspace-react.sh`.
+
 Things to try:
 
 - **Activity** – click a row: the detail panel opens beside the table (never navigates); the failed transfer's panel carries the failure reason on its timeline.

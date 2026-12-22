@@ -1,0 +1,647 @@
+# Reviewed additions to the published Finance contract (specs/upstream/finance.yaml).
+#
+# Only two things belong here:
+#  1. The payment-request family. This SDK has shipped these operations since
+#     0.1 and the API serves them, but the published document leaves them out.
+#     Drop each one from this file when the published document includes it; the
+#     build fails on a duplicate, so it cannot be forgotten.
+#  2. Aliases that keep the schema names SDK 0.4 to 0.8 exported.
+#
+# Never add an operation, field or enum value that is not already public.
+paths:
+  /payment-requests:
+    post:
+      operationId: createPaymentRequestByCardProvider
+      tags:
+        - Payment requests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardProviderPaymentRequestInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+    patch:
+      operationId: updatePaymentRequestByReference
+      tags:
+        - Payment requests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePaymentRequestByReferenceInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /payment-requests/{paymentRequestId}/shortfall-resolution:
+    post:
+      operationId: resolveShortfall
+      tags:
+        - Payment requests
+      parameters:
+        - name: paymentRequestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShortfallResolutionInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /payment-requests/{paymentRequestId}/settlements:
+    post:
+      operationId: settlePaymentRequest
+      tags:
+        - Payment requests
+      parameters:
+        - name: paymentRequestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettlePaymentRequestInput"
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /payment-requests/{paymentRequestId}/reversal:
+    post:
+      operationId: reversePaymentRequest
+      tags:
+        - Payment requests
+      parameters:
+        - name: paymentRequestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReversePaymentRequestInput"
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /payment-requests/shortfall-resolution:
+    post:
+      operationId: resolveShortfallByReference
+      tags:
+        - Payment requests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShortfallResolutionByReferenceInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /payment-requests/settlements:
+    post:
+      operationId: settlePaymentRequestsByReference
+      tags:
+        - Payment requests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/SettlePaymentRequestByReferenceInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BatchSettlementItemResult"
+  /payment-requests/reversals:
+    post:
+      operationId: reversePaymentRequestByReference
+      tags:
+        - Payment requests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReversePaymentRequestByReferenceInput"
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /accounts/{accountId}/payment-requests:
+    post:
+      operationId: createPaymentRequest
+      tags:
+        - Payment requests
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePaymentRequestInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+  /payment-requests/{paymentRequestId}:
+    patch:
+      operationId: updatePaymentRequest
+      tags:
+        - Payment requests
+      parameters:
+        - name: paymentRequestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePaymentRequestInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  result:
+                    $ref: "#/components/schemas/PaymentRequestDto"
+schemas:
+  BatchSettlementItemResult:
+    type: object
+    properties:
+      index:
+        type: integer
+        format: int32
+      idempotencyKey:
+        type: string
+      paymentRequestReference:
+        $ref: "#/components/schemas/PaymentRequestReference"
+      status:
+        type: string
+        enum:
+          - ACCEPTED
+      paymentRequest:
+        $ref: "#/components/schemas/PaymentRequestDto"
+  CardProviderPaymentRequestInput:
+    type: object
+    properties:
+      cardProviderReference:
+        $ref: "#/components/schemas/CardProviderReference"
+      paymentRequest:
+        $ref: "#/components/schemas/CreatePaymentRequestInput"
+    required:
+      - cardProviderReference
+      - paymentRequest
+  CreatePaymentRequestInput:
+    type: object
+    properties:
+      amount:
+        type: number
+      chain:
+        type: string
+        enum:
+          - AVALANCHE
+          - BASE
+          - ETHEREUM
+          - POLYGON
+          - SOLANA
+      asset:
+        type: string
+        maxLength: 50
+        minLength: 0
+      currency:
+        type: string
+        minLength: 1
+      externalId:
+        type: string
+      description:
+        type: string
+      idempotencyKey:
+        type: string
+        minLength: 1
+    required:
+      - amount
+      - currency
+      - idempotencyKey
+  MonetaryAmountDto:
+    type: object
+    properties:
+      fiat:
+        type: number
+      crypto:
+        type: string
+        description: Decimal string.
+  PaymentExecutionDto:
+    type: object
+    properties:
+      id:
+        type: string
+        format: uuid
+      walletPairId:
+        type: string
+        format: uuid
+      chain:
+        type: string
+        enum:
+          - AVALANCHE
+          - BASE
+          - ETHEREUM
+          - POLYGON
+          - SOLANA
+      asset:
+        type: string
+      amount:
+        type: number
+      exchangeRate:
+        type: number
+      status:
+        type: string
+        enum:
+          - PENDING
+          - RESERVED
+          - SETTLED
+          - REVERSED
+          - FAILED
+      type:
+        type: string
+        enum:
+          - AUTHORIZATION
+          - SETTLEMENT
+          - REFUND
+          - SETTLEMENT_OVERAGE
+          - REVERSAL
+          - AUTHORIZATION_ADJUSTMENT
+          - INCREMENTAL_AUTHORIZATION
+      transactionHash:
+        type: string
+      errorMessage:
+        type: string
+      createdAt:
+        type: string
+        format: date-time
+      updatedAt:
+        type: string
+        format: date-time
+  PaymentRequestDto:
+    type: object
+    properties:
+      id:
+        type: string
+        format: uuid
+      accountId:
+        type: string
+        format: uuid
+      amount:
+        $ref: "#/components/schemas/MonetaryAmountDto"
+      originalAmount:
+        $ref: "#/components/schemas/MonetaryAmountDto"
+      settlementAmount:
+        $ref: "#/components/schemas/MonetaryAmountDto"
+      settledAmount:
+        $ref: "#/components/schemas/MonetaryAmountDto"
+      shortfallAmount:
+        $ref: "#/components/schemas/MonetaryAmountDto"
+      settledAt:
+        type: string
+        format: date-time
+      currency:
+        type: string
+      externalId:
+        type: string
+      description:
+        type: string
+      status:
+        type: string
+        enum:
+          - PENDING
+          - RESERVED
+          - SETTLING
+          - SETTLED
+          - SETTLED_WITH_SHORTFALL
+          - REVERSING
+          - REVERSED
+          - FAILED
+      reversalReason:
+        type: string
+        enum:
+          - CUSTOMER_CANCELLATION
+          - MERCHANT_VOID
+          - ACQUIRER_FAILURE
+          - NETWORK_DECLINE
+          - OTHER
+      reversalDescription:
+        type: string
+      reversedAt:
+        type: string
+        format: date-time
+      executions:
+        type: array
+        items:
+          $ref: "#/components/schemas/PaymentExecutionDto"
+      createdAt:
+        type: string
+        format: date-time
+      updatedAt:
+        type: string
+        format: date-time
+  PaymentRequestReference:
+    type: object
+    properties:
+      cardProviderReference:
+        $ref: "#/components/schemas/CardProviderReference"
+      externalId:
+        type: string
+        minLength: 1
+    required:
+      - cardProviderReference
+      - externalId
+  ReversePaymentRequestByReferenceInput:
+    type: object
+    properties:
+      paymentRequestReference:
+        $ref: "#/components/schemas/PaymentRequestReference"
+      reason:
+        type: string
+        enum:
+          - CUSTOMER_CANCELLATION
+          - MERCHANT_VOID
+          - ACQUIRER_FAILURE
+          - NETWORK_DECLINE
+          - OTHER
+      description:
+        type: string
+        maxLength: 1000
+        minLength: 0
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+    required:
+      - idempotencyKey
+      - paymentRequestReference
+      - reason
+  ReversePaymentRequestInput:
+    type: object
+    properties:
+      reason:
+        type: string
+        enum:
+          - CUSTOMER_CANCELLATION
+          - MERCHANT_VOID
+          - ACQUIRER_FAILURE
+          - NETWORK_DECLINE
+          - OTHER
+      description:
+        type: string
+        maxLength: 1000
+        minLength: 0
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+    required:
+      - idempotencyKey
+      - reason
+  SettlePaymentRequestByReferenceInput:
+    type: object
+    properties:
+      paymentRequestReference:
+        $ref: "#/components/schemas/PaymentRequestReference"
+      amount:
+        type: number
+      currency:
+        type: string
+        minLength: 1
+      idempotencyKey:
+        type: string
+        minLength: 1
+    required:
+      - amount
+      - currency
+      - idempotencyKey
+      - paymentRequestReference
+  SettlePaymentRequestInput:
+    type: object
+    properties:
+      amount:
+        type: number
+      currency:
+        type: string
+        maxLength: 10
+        minLength: 0
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+    required:
+      - amount
+      - currency
+      - idempotencyKey
+  ShortfallResolutionByReferenceInput:
+    type: object
+    properties:
+      paymentRequestReference:
+        $ref: "#/components/schemas/PaymentRequestReference"
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+    required:
+      - idempotencyKey
+      - paymentRequestReference
+  ShortfallResolutionInput:
+    type: object
+    properties:
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+    required:
+      - idempotencyKey
+  UpdatePaymentRequestByReferenceInput:
+    type: object
+    properties:
+      paymentRequestReference:
+        $ref: "#/components/schemas/PaymentRequestReference"
+      amount:
+        type: number
+        minimum: 0
+      currency:
+        type: string
+        minLength: 1
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+      adjustAmountBy:
+        type: number
+    required:
+      - currency
+      - idempotencyKey
+      - paymentRequestReference
+  UpdatePaymentRequestInput:
+    type: object
+    properties:
+      amount:
+        type: number
+        minimum: 0
+      currency:
+        type: string
+        minLength: 1
+      idempotencyKey:
+        type: string
+        maxLength: 255
+        minLength: 0
+      adjustAmountBy:
+        type: number
+    required:
+      - currency
+      - idempotencyKey
+aliases:
+  AccountListItemDto: Account
+  AccountSupportedAssetView: AccountSupportedAsset
+  AddressDto: Address
+  AllowanceInfo: Allowance
+  AllowanceVerificationAssetDto: AllowanceVerificationAsset
+  AllowanceVerificationResultDto: AllowanceVerificationResult
+  BankAddressDto: BankAddress
+  CreatePayInSessionInput: CreatePayInSessionRequest
+  CryptoBalanceSummaryDto: CryptoBalance
+  DepositAssetDto: DepositAsset
+  FiatOriginDto: FiatOrigin
+  MaskedRailDetailsDto: MaskedRailDetails
+  PartyDto: Party
+  PartyIvVerificationDto: PartyIvVerification
+  PartyRoleDto: PartyRole
+  PartyVerificationLinkDto: PartyVerificationLink
+  PayInSessionDto: PaymentSession
+  PayoutBankAccountDto: PayoutBankAccount
+  PayoutBeneficiaryDto: PayoutBeneficiary
+  PayoutDto: Payout
+  PayoutOwnershipProofDto: PayoutOwnershipProof
+  PayoutRouteDto: PayoutRoute
+  PayoutRouteInfoDto: PayoutRouteInfo
+  PayoutRouteSummaryDto: PayoutRouteSummary
+  PermitMessageDto: PermitMessage
+  PermitResultDto: PermitResult
+  ProviderDepositRail: DepositRail
+  RailDetailsRequest: RailDetailsInput
+  ResponseEnvelopeVoid: BaseResponse
+  SettlementAssetDto: SettlementAsset
+  SupportedAssetView: SupportedAsset
+  TransferRequestDto: Transfer
+  VirtualBankAccountResponse: VirtualBankAccount
+  WalletBalanceDto: TokenBalance
+  WebhookDto: Webhook

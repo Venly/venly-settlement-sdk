@@ -416,11 +416,9 @@ export interface BeneficiaryAccountFormProps {
 }
 
 /**
- * The request schema publishes no required[] list and its `rail` is a bare
- * string; the US_ACH|SEPA constraint exists only on the response DTOs. This
- * form treats rail, fiatCurrency, label, accountHolderName, railDetails and
- * bankName as required and offers only the response-enum rails - product
- * logic, disclosed, pending contract confirmation.
+ * Collects everything the API requires to register a beneficiary, including
+ * the full address of the beneficiary's bank: without all five parts the
+ * registration is refused. The account cannot be edited afterwards.
  */
 export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style, className }: BeneficiaryAccountFormProps): ReactElement {
   const register = useRegisterPayoutBankAccount();
@@ -438,6 +436,7 @@ export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style,
   const [phone, setPhone] = useState("");
   const [street, setStreet] = useState("");
   const [city, setCity] = useState("");
+  const [region, setRegion] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [country, setCountry] = useState("");
 
@@ -447,6 +446,8 @@ export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style,
     label.trim().length > 0 &&
     holder.trim().length > 0 &&
     bankName.trim().length > 0 &&
+    [street, city, region, postalCode].every((part) => part.trim().length > 0) &&
+    /^[A-Za-z]{2}$/.test(country.trim()) &&
     railDetailsReady;
 
   return (
@@ -471,16 +472,13 @@ export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style,
                   : { accountNumber: accountNumber.trim(), abaRoutingNumber: routingNumber.trim(), accountType },
               ...(email.trim() ? { beneficiaryEmail: email.trim() } : {}),
               ...(phone.trim() ? { beneficiaryPhoneNumber: phone.trim() } : {}),
-              ...(street.trim() || city.trim() || postalCode.trim() || country.trim()
-                ? {
-                    bankAddress: {
-                      ...(street.trim() ? { street1: street.trim() } : {}),
-                      ...(city.trim() ? { city: city.trim() } : {}),
-                      ...(postalCode.trim() ? { postalCode: postalCode.trim() } : {}),
-                      ...(country.trim() ? { country: country.trim() } : {}),
-                    },
-                  }
-                : {}),
+              bankAddress: {
+                street1: street.trim(),
+                city: city.trim(),
+                region: region.trim(),
+                postalCode: postalCode.trim(),
+                country: country.trim().toUpperCase(),
+              },
             },
           },
           { onSuccess: (account) => onRegistered?.(account) },
@@ -586,15 +584,15 @@ export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style,
         </div>
         <div style={{ flex: "1 1 12em" }}>
           <label style={labelStyle} htmlFor="vf-beneficiary-phone">
-            Beneficiary phone (optional)
+            Beneficiary phone (some banks refuse a payout without it)
           </label>
           <input id="vf-beneficiary-phone" style={inputStyle} value={phone} onChange={(e) => setPhone(e.target.value)} />
         </div>
       </div>
-      <details>
-        <summary style={{ fontSize: "var(--font-size-label)", color: "var(--text-secondary)", cursor: "pointer" }}>
-          Bank address (optional)
-        </summary>
+      <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
+        <legend style={{ padding: 0, fontSize: "var(--font-size-label)", color: "var(--text-secondary)" }}>
+          Address of the bank, not of the recipient
+        </legend>
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-md)", marginTop: "var(--space-md)" }}>
           <div>
             <label style={labelStyle} htmlFor="vf-beneficiary-street">
@@ -610,6 +608,12 @@ export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style,
               <input id="vf-beneficiary-city" style={inputStyle} value={city} onChange={(e) => setCity(e.target.value)} />
             </div>
             <div style={{ flex: "1 1 8em" }}>
+              <label style={labelStyle} htmlFor="vf-beneficiary-region">
+                State or region
+              </label>
+              <input id="vf-beneficiary-region" style={inputStyle} value={region} onChange={(e) => setRegion(e.target.value)} />
+            </div>
+            <div style={{ flex: "1 1 8em" }}>
               <label style={labelStyle} htmlFor="vf-beneficiary-postal">
                 Postal code
               </label>
@@ -617,13 +621,13 @@ export function BeneficiaryAccountForm({ partyId, onRegistered, onCancel, style,
             </div>
             <div style={{ flex: "1 1 8em" }}>
               <label style={labelStyle} htmlFor="vf-beneficiary-country">
-                Country
+                Country code (e.g. DE)
               </label>
-              <input id="vf-beneficiary-country" style={inputStyle} value={country} onChange={(e) => setCountry(e.target.value)} />
+              <input id="vf-beneficiary-country" maxLength={2} style={{ ...inputStyle, textTransform: "uppercase" }} value={country} onChange={(e) => setCountry(e.target.value)} />
             </div>
           </div>
         </div>
-      </details>
+      </fieldset>
       {register.isError ? (
         <p role="alert" style={{ margin: 0, fontSize: "var(--font-size-label)", color: "var(--state-danger-fg)" }}>
           {register.error instanceof Error ? register.error.message : "The request was refused."}

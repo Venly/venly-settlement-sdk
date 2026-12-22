@@ -22,14 +22,15 @@ npm ci
 bash "$root/scripts/use-workspace-sdk.sh" react
 npm run build
 
-target="$root/ui/node_modules/@venlyfinance/react"
-rm -rf "$target"
-mkdir -p "$target"
-cp -R "$root/react/dist" "$target/dist"
-cp "$root/react/package.json" "$target/package.json"
-
-# ui resolves @venlyfinance/sdk directly too (block sources import its types),
-# so it gets the workspace sdk for the same reason it gets the workspace react.
-bash "$root/scripts/use-workspace-sdk.sh" ui
-
-echo "ui resolves @venlyfinance/react $(node -p "require('$target/package.json').version") from the workspace"
+# ui, and the example that runs ui's sources in place, resolve both packages
+# directly, so each gets the workspace sdk along with the workspace react.
+for pkg in ui examples/mock-bank; do
+  [ -d "$root/$pkg/node_modules" ] || continue
+  target="$root/$pkg/node_modules/@venlyfinance/react"
+  rm -rf "$target"
+  mkdir -p "$target"
+  cp -R "$root/react/dist" "$target/dist"
+  cp "$root/react/package.json" "$target/package.json"
+  bash "$root/scripts/use-workspace-sdk.sh" "$pkg"
+  echo "$pkg resolves @venlyfinance/react $(node -p "require('$target/package.json').version") from the workspace"
+done

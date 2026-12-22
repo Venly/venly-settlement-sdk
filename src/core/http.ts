@@ -1,5 +1,26 @@
+import { abortable } from "./abort.js";
 import { TokenManager } from "./auth.js";
-import { VenlyApiError, type ApiErrorBody } from "./errors.js";
+import { parseJson, stringifyJson } from "./decimal.js";
+import {
+  VenlyApiError,
+  VenlyAuthError,
+  VenlyConnectionError,
+  VenlyResponseError,
+  VenlyTimeoutError,
+  type ApiErrorBody,
+  type RequestOutcome,
+} from "./errors.js";
+
+/**
+ * When a request may be sent again.
+ *
+ * - `safe`: repeating it changes nothing. Retried on any transient failure.
+ * - `keyed`: the API deduplicates it by the idempotency key in the body.
+ *   Retried on any transient failure, always with the same key.
+ * - `once`: the API would carry it out twice. Retried only when the API said it
+ *   did not process it, or it never left this machine.
+ */
+export type RetryClass = "safe" | "keyed" | "once";
 
 export interface RequestOptions {
   /** Query string parameters; undefined values are dropped. */
@@ -7,9 +28,9 @@ export interface RequestOptions {
   /** JSON request body. */
   body?: unknown;
   /**
-   * Idempotency key for mutating requests (POST/PUT/PATCH). Auto-generated
-   * (UUID v4) when omitted, so retries are always safe. Pass your own to
-   * deduplicate across processes.
+   * Sent as the `Idempotency-Key` header. The APIs deduplicate on the body's
+   * `idempotencyKey`, not on this header, so on its own it does not make a
+   * retry safe.
    */
   idempotencyKey?: string;
   /** Extra headers, merged last. */
@@ -18,9 +39,18 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /**
    * How to read a successful body. "json" (default) parses; "text" returns
-   * the raw string (e.g. CSV exports).
+   * the raw string (e.g. CSV exports); "binary" returns an ArrayBuffer.
    */
-  responseType?: "json" | "text";
+  responseType?: "json" | "text" | "binary";
+  /**
+   * Default: `safe` for GET, HEAD, PUT and DELETE; `keyed` when the body
+   * carries an `idempotencyKey`; otherwise `once`.
+   */
+  retry?: RetryClass;
+  /** Overrides the client's `timeoutMs` for this request. */
+  timeoutMs?: number;
+  /** Contract operation, for `onEvent`. */
+  operation?: { id: string; path: string };
 }
 
 /**
@@ -32,6 +62,30 @@ export interface Transport {
   request<T>(method: string, path: string, options?: RequestOptions): Promise<T>;
 }
 
+/**
+ * Something that happened to a request. Carries no headers, bodies, tokens or
+ * resource IDs, so it can go straight to logs and metrics.
+ */
+export interface VenlyClientEvent {
+  type: "request" | "response" | "retry" | "failure";
+  /** Contract operation, e.g. `requestPayout`. Absent for `client.request()`. */
+  operation?: string;
+  method: string;
+  /** Route template, e.g. `/accounts/{accountId}/payouts`. Absent for `client.request()`. */
+  path?: string;
+  /** 1 for the first send. */
+  attempt: number;
+  status?: number;
+  /** Milliseconds since the call started. */
+  elapsedMs: number;
+  /** Before the next attempt; `retry` events only. */
+  delayMs?: number;
+  correlationId?: string;
+  errorCode?: string;
+  /** What the failure left behind; `failure` events only. */
+  outcome?: RequestOutcome;
+}
+
 export interface HttpClientOptions {
   baseUrl: string;
   tokenManager: TokenManager;
@@ -40,100 +94,265 @@ export interface HttpClientOptions {
   maxAttempts?: number;
   /** Base backoff delay in ms; grows exponentially with jitter. Default 250. */
   backoffMs?: number;
+  /** Total time per call: token, attempts and backoff together. Default 60000. */
+  timeoutMs?: number;
   userAgent?: string;
+  /** Whether this API deduplicates writes by an `idempotencyKey` in the body. Default true. */
+  deduplicates?: boolean;
+  /** Observes requests. Exceptions it throws are ignored. */
+  onEvent?: (event: VenlyClientEvent) => void;
 }
 
-const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+/** 429 means refused before processing; the others leave the outcome open. */
+const TRANSIENT = new Set([429, 502, 503, 504]);
+/** Failures raised before a connection exists, so the request was not sent. */
+const NOT_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(t);
-        reject(signal.reason ?? new Error("aborted"));
-      },
-      { once: true },
-    );
-  });
+function wasNotSent(error: unknown): boolean {
+  const { code, cause } = (error ?? {}) as { code?: string; cause?: { code?: string } };
+  return NOT_SENT.has(code ?? "") || NOT_SENT.has(cause?.code ?? "");
+}
+
+function defaultRetry(method: string, body: unknown, deduplicates: boolean): RetryClass {
+  const { idempotencyKey, version } = (body ?? {}) as { idempotencyKey?: unknown; version?: unknown };
+  // Repeating a versioned PUT that went through answers "stale version".
+  if (method === "PUT" && version !== undefined) return "once";
+  if (method !== "POST" && method !== "PATCH") return "safe";
+  return deduplicates && typeof idempotencyKey === "string" && idempotencyKey ? "keyed" : "once";
+}
+
+const sleep = (ms: number, signal: AbortSignal): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return abortable(new Promise<void>((resolve) => (timer = setTimeout(resolve, ms))), signal).finally(() =>
+    clearTimeout(timer),
+  );
+};
+
+/** Retry-After as milliseconds: seconds or an HTTP date. */
+function retryAfter(res: Response): number | undefined {
+  const value = res.headers.get("Retry-After");
+  if (!value) return undefined;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  return ms > 0 ? ms : undefined;
 }
 
 /**
- * Transport shared by every resource namespace: bearer auth with automatic
- * refresh, automatic Idempotency-Key on POST, retry with exponential backoff
- * + jitter on 429/502/503/504 and network errors (Retry-After respected),
- * and `{success, errors[], result}` envelope handling on failures.
+ * Transport shared by every resource namespace: bearer auth with refresh,
+ * retries that respect whether an operation may run twice, one deadline per
+ * call, and errors that say what a failure left behind.
  */
 export class HttpClient implements Transport {
-  private readonly opts: Required<HttpClientOptions>;
+  private readonly opts: Required<Omit<HttpClientOptions, "onEvent">> & Pick<HttpClientOptions, "onEvent">;
 
   constructor(opts: HttpClientOptions) {
     this.opts = {
       ...opts,
       maxAttempts: opts.maxAttempts ?? 3,
       backoffMs: opts.backoffMs ?? 250,
+      timeoutMs: opts.timeoutMs ?? 60_000,
       userAgent: opts.userAgent ?? "venly-sdk",
+      deduplicates: opts.deduplicates ?? true,
     };
   }
 
-  async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  async request<T>(verb: string, path: string, options: RequestOptions = {}): Promise<T> {
+    // fetch sends "post" as POST, so it has to be classified as one.
+    const method = verb.toUpperCase();
+    const started = Date.now();
+    // Timers beyond 2^31-1 ms fire at once.
+    const timeoutMs = Math.min(options.timeoutMs ?? this.opts.timeoutMs, 2 ** 31 - 1);
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(new DeadlineReached()), timeoutMs);
+    const cancel = () => deadline.abort(options.signal?.reason);
+    if (options.signal?.aborted) cancel();
+    else options.signal?.addEventListener("abort", cancel, { once: true });
+    const attempt = { count: 0 };
+    const emit = (event: Pick<VenlyClientEvent, "type"> & Partial<VenlyClientEvent>) => {
+      try {
+        const seen: unknown = this.opts.onEvent?.({
+          operation: options.operation?.id,
+          method,
+          path: options.operation?.path,
+          attempt: attempt.count,
+          elapsedMs: Date.now() - started,
+          ...event,
+        });
+        // An async observer reports its failure here instead of ending the process.
+        void Promise.resolve(seen).catch(() => {});
+      } catch {
+        // An observer must never change what happens to a payment.
+      }
+    };
+    try {
+      return await this.run<T>(method, path, options, { signal: deadline.signal, started, timeoutMs, attempt, emit });
+    } catch (error) {
+      // A caller may abort with any reason, null included.
+      const { outcome, status, code, correlationId } = (error ?? {}) as Partial<VenlyApiError>;
+      emit({ type: "failure", outcome, status, errorCode: code, correlationId });
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", cancel);
+    }
+  }
+
+  private async run<T>(
+    method: string,
+    path: string,
+    options: RequestOptions,
+    run: {
+      signal: AbortSignal;
+      started: number;
+      timeoutMs: number;
+      attempt: { count: number };
+      emit: (event: Pick<VenlyClientEvent, "type"> & Partial<VenlyClientEvent>) => void;
+    },
+  ): Promise<T> {
+    const { signal, attempt, emit } = run;
+    const writes = method !== "GET" && method !== "HEAD";
+    const retry = options.retry ?? defaultRetry(method, options.body, this.opts.deduplicates);
     const url = this.buildUrl(path, options.query);
+    const payload = options.body === undefined ? undefined : stringifyJson(options.body);
     const headers: Record<string, string> = {
-      Accept: "application/json",
+      Accept: options.responseType === "binary" ? "*/*" : "application/json",
       "User-Agent": this.opts.userAgent,
       ...options.headers,
     };
-    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    // The key the API sees is the one in the body. It is also the one to report.
+    const bodyKey = (options.body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
+    // A contract operation knows where that is; a raw request keeps it at the top.
+    const key = !options.operation && typeof bodyKey === "string" ? bodyKey : options.idempotencyKey;
     if (method === "POST" || method === "PUT" || method === "PATCH") {
-      headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
+      headers["Idempotency-Key"] = key ?? crypto.randomUUID();
     }
 
-    let attempt = 0;
+    /** True from the first send that may have reached the API without a clear refusal. */
+    let undecided = false;
     let retriedAuth = false;
+    const context = () => ({
+      method,
+      path,
+      attempts: attempt.count,
+      idempotencyKey: retry === "keyed" ? key : undefined,
+      outcome: (undecided && writes ? "unknown" : "not_applied") as RequestOutcome,
+    });
+    /** Our own deadline becomes a typed error; the caller's abort keeps its reason. */
+    const interrupted = (): unknown =>
+      signal.reason instanceof DeadlineReached
+        ? new VenlyTimeoutError(`did not finish within ${run.timeoutMs} ms`, { ...context(), cause: signal.reason })
+        : signal.reason;
+    const backoff = async (delayMs: number, why: Partial<VenlyClientEvent>) => {
+      emit({ type: "retry", delayMs, ...why });
+      try {
+        await sleep(delayMs, signal);
+      } catch {
+        throw interrupted();
+      }
+    };
+    /** A wait past the deadline would only end in a less useful error. */
+    const fits = (delayMs: number) => Date.now() - run.started + delayMs < run.timeoutMs;
+
     for (;;) {
-      attempt += 1;
-      headers["Authorization"] = `Bearer ${await this.opts.tokenManager.getToken()}`;
+      if (signal.aborted) throw interrupted();
+      const token = await this.token(signal, backoff).catch((error: unknown) => {
+        if (signal.aborted) throw interrupted();
+        // Once an attempt may have gone through, that matters more than why the next one could not start.
+        if (error instanceof VenlyAuthError && !undecided) throw error;
+        throw new VenlyConnectionError("could not get an access token", { ...context(), cause: error });
+      });
+      headers["Authorization"] = `Bearer ${token}`;
+      attempt.count += 1;
+      emit({ type: "request" });
 
       let res: Response;
+      let text: string | ArrayBuffer | undefined;
       try {
-        res = await this.opts.fetch(url, {
-          method,
-          headers,
-          body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-          signal: options.signal,
-        });
-      } catch (err) {
-        if (options.signal?.aborted || attempt >= this.opts.maxAttempts) throw err;
-        await sleep(this.backoffDelay(attempt), options.signal);
-        continue;
+        res = await abortable(this.opts.fetch(url, { method, headers, body: payload, signal }), signal);
+        // Reading belongs to the attempt: a connection can drop half way through the answer.
+        if (res.status !== 204) {
+          const read: Promise<string | ArrayBuffer> =
+            res.ok && options.responseType === "binary" ? res.arrayBuffer() : res.text();
+          text = await abortable(read, signal);
+        }
+      } catch (error) {
+        const notSent = wasNotSent(error);
+        undecided ||= !notSent;
+        if (signal.aborted) throw interrupted();
+        const delay = this.backoffDelay(attempt.count);
+        if ((retry !== "once" || notSent) && attempt.count < this.opts.maxAttempts && fits(delay)) {
+          await backoff(delay, {});
+          continue;
+        }
+        throw new VenlyConnectionError(
+          `got no response after ${attempt.count} attempt(s): ${error instanceof Error ? error.message : String(error)}`,
+          { ...context(), cause: error },
+        );
       }
+
+      const correlationId = res.headers.get("X-Correlation-Id") ?? undefined;
+      emit({ type: "response", status: res.status, correlationId });
 
       if (res.ok) {
-        if (res.status === 204) return undefined as T;
-        const text = await res.text();
-        if (options.responseType === "text") return text as T;
-        return (text ? JSON.parse(text) : undefined) as T;
+        if (text === undefined) return undefined as T;
+        if (typeof text !== "string" || options.responseType === "text") return text as T;
+        let parsed: unknown;
+        try {
+          parsed = text ? parseJson(text) : undefined;
+        } catch (cause) {
+          throw new VenlyResponseError({ ...context(), reason: "the body is not JSON", body: text, correlationId, cause });
+        }
+        if ((parsed as { success?: unknown } | undefined)?.success === false) {
+          // Not a documented answer: assume nothing about what a write did.
+          throw this.apiError(res.status, parsed, { ...context(), outcome: writes ? "unknown" : "not_applied" }, correlationId);
+        }
+        return parsed as T;
       }
 
-      // One transparent re-auth on 401: token may have been revoked early.
+      // One transparent re-auth on 401: the token may have been revoked early.
       if (res.status === 401 && !retriedAuth) {
         retriedAuth = true;
-        this.opts.tokenManager.invalidate();
+        attempt.count -= 1;
+        this.opts.tokenManager.invalidate(token);
         continue;
       }
 
-      if (RETRYABLE_STATUSES.has(res.status) && attempt < this.opts.maxAttempts) {
-        const retryAfter = Number(res.headers.get("Retry-After"));
-        const delay =
-          Number.isFinite(retryAfter) && retryAfter > 0
-            ? retryAfter * 1000
-            : this.backoffDelay(attempt);
-        await sleep(delay, options.signal);
+      // An earlier attempt may have gone through, and no refusal of this one says otherwise.
+      const failure = this.apiError(
+        res.status,
+        parseOrUndefined(text),
+        { ...context(), outcome: undecided && writes ? "unknown" : undefined },
+        correlationId,
+      );
+      // The key is held by an attempt that is still running: the documented
+      // answer is to wait and repeat the same call.
+      const running = retry === "keyed" && res.status === 409 && failure.code === "idempotency-conflict";
+      const refused = res.status === 429;
+      if (!refused && (TRANSIENT.has(res.status) || running)) undecided = true;
+      const mayRepeat = running || (TRANSIENT.has(res.status) && (refused || retry !== "once"));
+      const delay = retryAfter(res) ?? this.backoffDelay(attempt.count);
+      if (mayRepeat && attempt.count < this.opts.maxAttempts && fits(delay)) {
+        await backoff(delay, { status: res.status, errorCode: failure.code, correlationId });
         continue;
       }
+      throw failure;
+    }
+  }
 
-      throw await this.toError(res, method, path);
+  /** Nothing has been sent to the API yet, so a failing token endpoint is safe to retry. */
+  private async token(
+    signal: AbortSignal,
+    backoff: (delayMs: number, why: Partial<VenlyClientEvent>) => Promise<void>,
+  ): Promise<string> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await abortable(this.opts.tokenManager.getToken(), signal);
+      } catch (error) {
+        const transient = error instanceof VenlyAuthError ? TRANSIENT.has(error.status) : !signal.aborted;
+        if (!transient || attempt >= this.opts.maxAttempts) throw error;
+        await backoff(this.backoffDelay(attempt), {});
+      }
     }
   }
 
@@ -156,16 +375,27 @@ export class HttpClient implements Transport {
     return base + Math.random() * base;
   }
 
-  private async toError(res: Response, method: string, path: string): Promise<VenlyApiError> {
-    let body: unknown;
-    let errors: ApiErrorBody[] = [];
-    try {
-      body = await res.json();
-      const maybe = body as { errors?: ApiErrorBody[] };
-      if (Array.isArray(maybe.errors)) errors = maybe.errors;
-    } catch {
-      body = undefined;
-    }
-    return new VenlyApiError({ status: res.status, errors, method, path, body });
+  private apiError(
+    status: number,
+    body: unknown,
+    context: { method: string; path: string; attempts: number; idempotencyKey?: string; outcome?: RequestOutcome },
+    correlationId?: string,
+  ): VenlyApiError {
+    return new VenlyApiError({ ...context, status, body, correlationId, errors: errorList(body) });
+  }
+}
+
+class DeadlineReached extends Error {}
+
+function errorList(body: unknown): ApiErrorBody[] {
+  const errors = (body as { errors?: unknown } | null | undefined)?.errors;
+  return Array.isArray(errors) ? (errors as ApiErrorBody[]) : [];
+}
+
+function parseOrUndefined(text: string | ArrayBuffer | undefined): unknown {
+  try {
+    return typeof text === "string" ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
   }
 }

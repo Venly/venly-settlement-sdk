@@ -4,11 +4,11 @@ import { useQueries } from "@tanstack/react-query";
 import type { Party, Payout, Transfer } from "@venlyfinance/sdk";
 import type { CryptoTransferDraft } from "@venlyfinance/react";
 import {
+  stillUnresolved,
   useAccounts,
   useAccountSupportedAssets,
   useCreateCryptoTransfer,
   useCreateFiatTransfer,
-  useParties,
   usePayouts,
   useRequestPayout,
   useTransfer,
@@ -133,7 +133,45 @@ export function parseAmountInput(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const amount = Number(trimmed);
+  // More digits than a number holds would be reviewed and sent rounded.
+  if (trimmed.replace(/\D/g, "").replace(/^0+/, "").length > 15) return null;
   return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
+/**
+ * A submission that did not succeed. When no clear answer came back the money
+ * may have left, so the only way on is to repeat the same request: going back
+ * would compose a new one and could pay twice.
+ */
+export function SubmitFailure({
+  error,
+  unresolved,
+  onCheckAgain,
+  onStartOver,
+}: {
+  error: unknown;
+  unresolved: boolean;
+  onCheckAgain: () => void;
+  onStartOver: () => void;
+}): ReactElement {
+  return (
+    <div role="alert" style={{ ...cardStyle, fontFamily: "var(--font-family)", maxWidth: "var(--form-max-width)" }}>
+      <p style={{ margin: 0, fontSize: "var(--font-size-body)", color: "var(--state-danger-fg)" }}>
+        {unresolved
+          ? "We lost the connection before the answer arrived, so this may already have been sent. Check again to find out. It will not be sent twice."
+          : error instanceof Error
+            ? error.message
+            : "The request was refused."}
+      </p>
+      <button
+        type="button"
+        style={{ ...quietButton, marginTop: "var(--space-md)" }}
+        onClick={unresolved ? onCheckAgain : onStartOver}
+      >
+        {unresolved ? "Check again" : "Back to amount"}
+      </button>
+    </div>
+  );
 }
 
 // ── Directory (intent 1's recipient class) ─────────────────────────────
@@ -189,7 +227,6 @@ export function useDirectoryEntries(excludeAccountId?: string): {
 } {
   const clients = useVenly();
   const accountsQuery = useAccounts();
-  const partiesQuery = useParties();
   const accounts = useMemo(
     () => (accountsQuery.data?.items ?? []).filter((a) => a.id && a.id !== excludeAccountId),
     [accountsQuery.data, excludeAccountId],
@@ -200,20 +237,19 @@ export function useDirectoryEntries(excludeAccountId?: string): {
     })),
   });
 
-  const partiesById = useMemo(() => {
-    const map = new Map<string, Party>();
-    for (const party of partiesQuery.data?.items ?? []) {
-      if (party.id) map.set(party.id, party);
-    }
-    return map;
-  }, [partiesQuery.data]);
+  const holderIds = accounts.map(
+    (_, i) =>
+      roleQueries[i]?.data?.items.find((r) => r.roleType === "ACCOUNT_HOLDER" && r.status === "ACTIVE")?.partyId,
+  );
+  // Read each holder on its own: rows of the party list carry no verification
+  // state, so a directory built on them would show everyone as unverified.
+  const partyIds = [...new Set(holderIds.filter((id): id is string => id !== undefined))];
+  const partyQueries = useQueries({ queries: partyIds.map((id) => ({ ...venlyQueries.party(clients, id) })) });
 
   const entries: DirectoryEntry[] = [];
   for (let i = 0; i < accounts.length; i++) {
     const account = accounts[i]!;
-    const roles = roleQueries[i]?.data?.items ?? [];
-    const holder = roles.find((r) => r.roleType === "ACCOUNT_HOLDER" && r.status === "ACTIVE");
-    const party = holder?.partyId ? partiesById.get(holder.partyId) : undefined;
+    const party = partyQueries[partyIds.indexOf(holderIds[i] ?? "")]?.data;
     if (!party) continue;
     const name = partyDisplayName(party);
     if (!name) continue;
@@ -228,13 +264,11 @@ export function useDirectoryEntries(excludeAccountId?: string): {
 
   return {
     entries,
-    isPending:
-      accountsQuery.isPending || partiesQuery.isPending || roleQueries.some((q) => q.isPending),
-    isError: accountsQuery.isError || partiesQuery.isError || roleQueries.some((q) => q.isError),
+    isPending: accountsQuery.isPending || [...roleQueries, ...partyQueries].some((q) => q.isPending),
+    isError: accountsQuery.isError || [...roleQueries, ...partyQueries].some((q) => q.isError),
     refetch: () => {
       void accountsQuery.refetch();
-      void partiesQuery.refetch();
-      for (const q of roleQueries) void q.refetch();
+      for (const q of [...roleQueries, ...partyQueries]) void q.refetch();
     },
   };
 }
@@ -457,7 +491,8 @@ export interface StepUpConfirmProps {
   verifier: StepUpVerifier;
   /** Fires only after the code verifies - the commit, exactly once. */
   onConfirmed: () => void;
-  onCancel: () => void;
+  /** Leave this out while an earlier submission may still go through. */
+  onCancel?: () => void;
   submitting?: boolean;
   style?: CSSProperties;
   className?: string;
@@ -542,7 +577,7 @@ export function StepUpConfirm({
         <button type="submit" disabled={verifying || submitting || code.length < 6} style={primaryButton}>
           {verifying || submitting ? "Confirming…" : commitLabel}
         </button>
-        <button type="button" style={quietButton} onClick={onCancel} disabled={verifying || submitting}>
+        <button type="button" style={quietButton} onClick={onCancel} disabled={!onCancel || verifying || submitting}>
           Back
         </button>
       </div>
@@ -1205,9 +1240,11 @@ export function PlatformTransferFlow({
   }, [transferId, onCreated, reportedId]);
 
   if (transfer && !onCreated) {
+    // The account that paid, which `senderAccountId` may no longer be.
+    const paidFrom = "staged" in active.state ? active.state.staged?.draft.senderAccountId : undefined;
     return (
       <ConnectedTransferDetail
-        accountId={senderAccountId}
+        accountId={paidFrom ?? senderAccountId}
         transferId={transfer.id}
         className={className}
         style={style}
@@ -1225,7 +1262,15 @@ export function PlatformTransferFlow({
           commitLabel={`Send ${formatAmount(staged.amount)} ${unitLabel(staged.unit)}`}
           verifier={verifier}
           submitting={active.state.phase === "submitting"}
-          onCancel={() => setFlow({ step: "review", staged })}
+          onCancel={
+            failed?.unresolved
+              ? undefined
+              : () => {
+                  // Refused: its key is spent, so a corrected transfer is staged anew.
+                  if (failed) active.reset();
+                  setFlow({ step: "review", staged });
+                }
+          }
           onConfirmed={() => {
             // The commit fires only after the code verified. Staging pins
             // the idempotency key; retrying this confirm replays the record.
@@ -1262,22 +1307,16 @@ export function PlatformTransferFlow({
           }}
         />
         {failed && failed.reason === "submit-error" ? (
-          <div role="alert" style={{ ...cardStyle, fontFamily: "var(--font-family)", maxWidth: "var(--form-max-width)" }}>
-            <p style={{ margin: 0, fontSize: "var(--font-size-body)", color: "var(--state-danger-fg)" }}>
-              {failed.error instanceof Error ? failed.error.message : "The request was refused."}
-            </p>
-            <button
-              type="button"
-              style={{ ...quietButton, marginTop: "var(--space-md)" }}
-              onClick={() => {
-                fiat.reset();
-                cryptoFlow.reset();
-                setFlow({ step: "amount", entry: staged.entry });
-              }}
-            >
-              Back to amount
-            </button>
-          </div>
+          <SubmitFailure
+            error={failed.error}
+            unresolved={failed.unresolved}
+            onCheckAgain={() => void active.confirm()}
+            onStartOver={() => {
+              fiat.reset();
+              cryptoFlow.reset();
+              setFlow({ step: "amount", entry: staged.entry });
+            }}
+          />
         ) : null}
       </div>
     );
@@ -1709,6 +1748,13 @@ export function PayoutSendFlow({
   className,
 }: PayoutSendFlowProps): ReactElement {
   const request = useRequestPayout();
+  // Outlives a single attempt: see stillUnresolved().
+  const [maybeSent, setMaybeSent] = useState(false);
+  const submit = (input: NonNullable<typeof request.variables>) =>
+    request.mutate(input, {
+      onError: (error) => setMaybeSent((before) => stillUnresolved(before, error)),
+      onSuccess: () => setMaybeSent(false),
+    });
   const [flow, setFlow] = useState<PayoutStep>({ step: "pick" });
   const [reportedId, setReportedId] = useState<string | null>(null);
 
@@ -1733,12 +1779,13 @@ export function PayoutSendFlow({
   }, [createdId, onCreated, reportedId]);
   if (created?.id && !onCreated) {
     return (
-      <ConnectedPayoutDetail accountId={accountId} payoutId={created.id} style={style} className={className} />
+      <ConnectedPayoutDetail accountId={request.variables?.accountId ?? accountId} payoutId={created.id} style={style} className={className} />
     );
   }
 
   if (flow.step === "step-up") {
     const { staged } = flow;
+    const unresolved = request.isError && maybeSent;
     return (
       <div className={className} style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)", ...style }}>
         <StepUpConfirm
@@ -1746,11 +1793,14 @@ export function PayoutSendFlow({
           commitLabel={`Request payout of ${formatAmount(staged.cryptoAmount)} ${staged.route.depositAssetName}`}
           verifier={verifier}
           submitting={request.isPending}
-          onCancel={() => setFlow({ step: "review", staged })}
+          onCancel={unresolved ? undefined : () => setFlow({ step: "review", staged })}
           onConfirmed={() => {
             // One key per staged draft: a retry of this confirm carries the
             // SAME key and the API replays the original payout.
-            request.mutate({
+            // After an unclear answer only the identical request is safe, even if
+            // the surrounding screen has moved to another account.
+            if (maybeSent && request.variables) return submit(request.variables);
+            submit({
               accountId: accountId ?? "",
               body: {
                 payoutRouteId: staged.route.id,
@@ -1761,21 +1811,16 @@ export function PayoutSendFlow({
           }}
         />
         {request.isError ? (
-          <div role="alert" style={{ ...cardStyle, fontFamily: "var(--font-family)", maxWidth: "var(--form-max-width)" }}>
-            <p style={{ margin: 0, fontSize: "var(--font-size-body)", color: "var(--state-danger-fg)" }}>
-              {request.error instanceof Error ? request.error.message : "The request was refused."}
-            </p>
-            <button
-              type="button"
-              style={{ ...quietButton, marginTop: "var(--space-md)" }}
-              onClick={() => {
-                request.reset();
-                setFlow({ step: "amount", recipient: staged.recipient });
-              }}
-            >
-              Back to amount
-            </button>
-          </div>
+          <SubmitFailure
+            error={request.error}
+            unresolved={unresolved}
+            onCheckAgain={() => request.variables && submit(request.variables)}
+            onStartOver={() => {
+              request.reset();
+              setMaybeSent(false);
+              setFlow({ step: "amount", recipient: staged.recipient });
+            }}
+          />
         ) : null}
       </div>
     );
@@ -1911,11 +1956,11 @@ export function PayoutDetail({ payout, observedAt, style, className }: PayoutDet
       // P8 explicit null: the field exists post-create; its value arrives
       // on completion. Never a guessed figure.
       value:
-        payout.settledFiatAmount !== undefined
+        payout.settledFiatAmount != null
           ? `${formatAmount(payout.settledFiatAmount)} ${payout.payoutRoute?.fiatCurrency ?? ""}`
           : "– confirmed on completion",
       copyable: false,
-      mono: payout.settledFiatAmount !== undefined,
+      mono: payout.settledFiatAmount != null,
     },
   ];
   if (beneficiary) {

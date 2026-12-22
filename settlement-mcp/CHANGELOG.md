@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0 – unreleased
+
+- **`register_payout_bank_account` collects what the API requires.** `label`, `bankName`
+  and `bankAddress` are now mandatory, and `beneficiaryPhoneNumber` is accepted. Without
+  them a registration that worked in the sandbox was refused by the API. Only the details
+  of the chosen rail are sent.
+- Blueprints pin `@venlyfinance/sdk` 0.9 and `@venlyfinance/react` 0.7. Generated apps on
+  0.8 lose the ID of every payout they create.
+- Runs on `@venlyfinance/sdk` 0.8.2 or 0.9.
+- Uses zod 4 and current dependency patches; `npm audit` reports nothing in what ships.
+
 ## 0.11.0 – 2026-09-18
 
 - The builder prompt and the staging-smoke banner no longer describe a dry run. There is

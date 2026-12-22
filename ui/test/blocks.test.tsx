@@ -70,6 +70,7 @@ test("receive: the artifact never claims a required field is optional", () => {
 test("send: the amount guard rejects empty, zero, negative and Infinity inputs", () => {
   assert.equal(parseAmountInput("1240"), 1240);
   assert.equal(parseAmountInput(" 12.5 "), 12.5);
+  assert.equal(parseAmountInput("1.000000000000000001"), null, "a rounded amount must not stage");
   for (const bad of ["", "   ", "0", "-100", "Infinity", "abc", "NaN"]) {
     assert.equal(parseAmountInput(bad), null, `"${bad}" must not stage`);
   }

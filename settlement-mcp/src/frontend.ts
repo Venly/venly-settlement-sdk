@@ -299,81 +299,81 @@ const JOURNEY_KEYS = Object.keys(JOURNEYS) as [JourneyKey, ...JourneyKey[]];
 
 const RUNTIME_PACKAGES_BY_BLOCK = {
   activity: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   auth: { "@radix-ui/react-one-time-password-field": "^0.1.16" },
   balances: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "bank-accounts": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "console-decision": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "console-queue": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "console-pricing": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "console-simulator": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "console-tenant": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   "console-webhooks": {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   onboarding: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   receive: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   reconciliation: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   recipients: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
   send: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
     "@radix-ui/react-one-time-password-field": "^0.1.16",
   },
   team: { "@radix-ui/react-dialog": "^1.1.23" },
   withdraw: {
-    "@venlyfinance/react": "^0.6.0",
-    "@venlyfinance/sdk": "^0.7.0",
+    "@venlyfinance/react": "^0.7.0",
+    "@venlyfinance/sdk": "^0.9.0",
     "@tanstack/react-query": "^5.0.0",
   },
 } as const;
@@ -397,8 +397,8 @@ type RuntimeBlock = keyof typeof RUNTIME_PACKAGES_BY_BLOCK;
  * top of the 0.6.0 mock behaviours (channel state, balances that move).
  */
 const DATA_PLANE_PACKAGES = {
-  "@venlyfinance/react": "^0.6.0",
-  "@venlyfinance/sdk": "^0.7.0",
+  "@venlyfinance/react": "^0.7.0",
+  "@venlyfinance/sdk": "^0.9.0",
   "@tanstack/react-query": "^5.0.0",
 } as const;
 
@@ -573,7 +573,7 @@ const JOURNEY_RUNTIME: Record<JourneyKey, {
 
 const RUNTIME_CONTRACT_SCHEMA = z.object({
   runtimeMode: z.enum(["mock", "staging", "production"]),
-  requiredPackages: z.record(z.string()),
+  requiredPackages: z.record(z.string(), z.string()),
   requiredHooks: z.array(z.object({ import: z.string(), from: z.string() })),
   demoBindings: z.array(z.object({ import: z.string(), from: z.string() })).optional(),
   provider: z.object({

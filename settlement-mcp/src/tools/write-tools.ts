@@ -12,7 +12,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { VenlyClient } from "../types.js";
+import type { RegisterPayoutBankAccountInput, VenlyClient } from "../types.js";
 import { refuseNonSandbox, type EnvLike } from "../safety.js";
 import { errorResult, jsonResult } from "../results.js";
 
@@ -400,14 +400,27 @@ export function registerWriteTools(
         partyId: z.string(),
         rail: z.enum(["SEPA", "US_ACH"]),
         fiatCurrency: z.string().min(3).max(3),
-        label: z.string().optional(),
+        label: z.string().min(1),
         accountHolderName: z.string().min(1),
         iban: z.string().optional().describe("SEPA rail"),
         bic: z.string().optional().describe("SEPA rail"),
         accountNumber: z.string().optional().describe("US_ACH rail"),
         abaRoutingNumber: z.string().optional().describe("US_ACH rail"),
         accountType: z.enum(["CHECKING", "SAVINGS"]).optional().describe("US_ACH rail"),
-        bankName: z.string().optional(),
+        bankName: z.string().min(1),
+        bankAddress: z
+          .object({
+            street1: z.string().min(1),
+            city: z.string().min(1),
+            region: z.string().min(1),
+            postalCode: z.string().min(1),
+            country: z.string().length(2).describe("ISO 3166-1 alpha-2"),
+          })
+          .describe("Address of the beneficiary's bank, not of the beneficiary"),
+        beneficiaryPhoneNumber: z
+          .string()
+          .optional()
+          .describe("Supply it: some destinations refuse a beneficiary without one, and the account cannot be edited"),
         confirm: confirmField,
       },
       annotations: WRITE_ANNOTATIONS,
@@ -419,10 +432,11 @@ export function registerWriteTools(
         env,
       );
       if (refusal) return refusal;
-      const body = {
-        ...rest,
-        railDetails: { iban, bic, accountNumber, abaRoutingNumber, accountType },
-      };
+      // The API checks that the details fit the rail; the types cannot say which came in.
+      const railDetails = (
+        rest.rail === "SEPA" ? { iban, bic } : { accountNumber, abaRoutingNumber, accountType }
+      ) as RegisterPayoutBankAccountInput["railDetails"];
+      const body: RegisterPayoutBankAccountInput = { ...rest, railDetails };
       try {
         return executionResult(await client.registerPayoutBankAccount(partyId, body));
       } catch (e) {
