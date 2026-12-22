@@ -1240,9 +1240,11 @@ export function PlatformTransferFlow({
   }, [transferId, onCreated, reportedId]);
 
   if (transfer && !onCreated) {
+    // The account that paid, which `senderAccountId` may no longer be.
+    const paidFrom = "staged" in active.state ? active.state.staged?.draft.senderAccountId : undefined;
     return (
       <ConnectedTransferDetail
-        accountId={senderAccountId}
+        accountId={paidFrom ?? senderAccountId}
         transferId={transfer.id}
         className={className}
         style={style}
@@ -1766,7 +1768,7 @@ export function PayoutSendFlow({
   }, [createdId, onCreated, reportedId]);
   if (created?.id && !onCreated) {
     return (
-      <ConnectedPayoutDetail accountId={accountId} payoutId={created.id} style={style} className={className} />
+      <ConnectedPayoutDetail accountId={request.variables?.accountId ?? accountId} payoutId={created.id} style={style} className={className} />
     );
   }
 
