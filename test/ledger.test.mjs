@@ -227,7 +227,7 @@ test("transfers: replay parity with requestPayout", async () => {
 
   await assert.rejects(
     f.transfers.createFiat(MAIN, { ...body, amount: 900 }),
-    (e) => e.status === 409 && e.errors[0].code === "concurrent-modification",
+    (e) => e.status === 422 && e.errors[0].code === "idempotency-conflict",
     "same key + different body conflicts",
   );
   sim.ledger.verify();
@@ -239,7 +239,7 @@ test("transfers: a failed intent stays failed on replay", async () => {
     receiverExternalId: "acct-ops-usd", amount: 999999, currency: "USD", idempotencyKey: key(31),
   };
   await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 402);
-  await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 409,
+  await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 422,
     "a replayed failure is a conflict, not a retry");
 });
 
@@ -383,8 +383,8 @@ test("copy: a replayed failure explains that it needs a new key", async () => {
   const body = { receiverExternalId: "acct-ops-usd", amount: 999999, currency: "USD", idempotencyKey: key(51) };
   await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 402);
   await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => {
-    assert.match(e.errors[0].message, /issue a new idempotency key/, "a 409 must say what to do next");
-    return e.status === 409;
+    assert.match(e.errors[0].message, /issue a new idempotency key/, "a 422 must say what to do next");
+    return e.status === 422;
   });
 });
 
@@ -888,5 +888,5 @@ test("idempotency: a key refused for a bad amount is still usable; a burned key 
   const k2 = key(81);
   const body = { receiverExternalId: "acct-ops-usd", currency: "USD", amount: 999999999, idempotencyKey: k2 };
   await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 402);
-  await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 409);
+  await assert.rejects(f.transfers.createFiat(MAIN, body), (e) => e.status === 422);
 });

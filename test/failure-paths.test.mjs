@@ -3,6 +3,7 @@
 // money may have moved and which key makes a retry safe.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { inspect } from "node:util";
 import {
   VenlyFinanceClient, FundflowClient, VenlyApiError, VenlyAuthError, VenlyConnectionError,
   VenlyError, VenlyRequestError, VenlyResponseError, VenlyTimeoutError, exactDecimal,
@@ -240,6 +241,15 @@ test("a 2xx that is not the requested resource is an error, never undefined", as
     assert.ok(error instanceof VenlyResponseError, name);
     assert.equal(error.outcome, "not_applied", "a read changes nothing");
   }
+});
+
+test("an error about someone else's payout does not carry it into the logs", async () => {
+  const theirs = { ...payout, accountId: "acc-2", payoutRoute: { beneficiary: { accountHolderName: "Jane Doe" } } };
+  const error = await failure(finance([ok(theirs)]).client.payouts.get("acc-1", "p-1"));
+  assert.equal(error.body, undefined);
+  const unreadable = await failure(finance([ok({ accountHolderName: "Jane Doe" })]).client.payouts.get("acc-1", "p-1"));
+  assert.ok(unreadable.body, "still there for whoever asks");
+  assert.doesNotMatch(inspect(error, { depth: 9 }) + inspect(unreadable, { depth: 9 }) + JSON.stringify(unreadable), /Jane Doe/);
 });
 
 test("an accepted payout with an unreadable answer is reported as applied, with its key", async () => {

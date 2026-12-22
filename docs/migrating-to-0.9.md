@@ -63,4 +63,5 @@ global `crypto`.
 
 The mock now answers with the shapes above and is validated against the contract.
 Tests that relied on the old ones, or that registered beneficiaries without a bank
-address, need the same corrections as production code.
+address, need the same corrections as production code. A reused idempotency key is
+`422 idempotency-conflict`, as documented, where the mock used to say 409.

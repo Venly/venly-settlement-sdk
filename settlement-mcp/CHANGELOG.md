@@ -9,6 +9,7 @@
 - Blueprints pin `@venlyfinance/sdk` 0.9 and `@venlyfinance/react` 0.7. Generated apps on
   0.8 lose the ID of every payout they create.
 - Runs on `@venlyfinance/sdk` 0.8.2 or 0.9.
+- Uses zod 4 and current dependency patches; `npm audit` reports nothing in what ships.
 
 ## 0.11.0 – 2026-09-18
 

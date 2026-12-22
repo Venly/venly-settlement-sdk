@@ -141,13 +141,17 @@ export class VenlyResponseError extends VenlyError {
   readonly method: string;
   readonly path: string;
   readonly reason: string;
-  readonly body: unknown;
+  /**
+   * What came back. Not enumerable, so logging the error does not log payment
+   * data, and absent when it belongs to a resource you did not ask for.
+   */
+  declare readonly body?: unknown;
 
   constructor(opts: {
     method: string;
     path: string;
     reason: string;
-    body: unknown;
+    body?: unknown;
     idempotencyKey?: string;
     attempts?: number;
     correlationId?: string;
@@ -161,7 +165,7 @@ export class VenlyResponseError extends VenlyError {
     this.method = opts.method;
     this.path = opts.path;
     this.reason = opts.reason;
-    this.body = opts.body;
+    Object.defineProperty(this, "body", { value: opts.body, enumerable: false });
   }
 }
 

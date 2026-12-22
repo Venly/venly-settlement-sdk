@@ -220,7 +220,7 @@ export class Operations<Id extends string> {
       throw this.unusable(id, input, "the resource has no id", envelope, key);
     }
     if (spec.self && !same(resource.id, input.path?.[spec.self])) {
-      throw this.unusable(id, input, "the resource is not the one requested", envelope, key);
+      throw this.unusable(id, input, "the resource is not the one requested", undefined, key);
     }
     this.checkLinks(id, input, resource, key);
     return resource;
@@ -231,12 +231,12 @@ export class Operations<Id extends string> {
     for (const [param, fields] of Object.entries(this.table[id].links ?? {})) {
       const present = fields.filter((field) => item[field] !== undefined && item[field] !== null);
       if (present.length && !present.some((field) => same(item[field], input.path?.[param]))) {
-        throw this.unusable(id, input, `the resource belongs to a different ${param.replace(/Id$/, "")}`, item, key);
+        throw this.unusable(id, input, `the resource belongs to a different ${param.replace(/Id$/, "")}`, undefined, key);
       }
     }
     const asked = (input.query as Json | undefined)?.accountId;
     if (asked !== undefined && item.accountId !== undefined && !same(item.accountId, asked)) {
-      throw this.unusable(id, input, "the resource belongs to a different account", item, key);
+      throw this.unusable(id, input, "the resource belongs to a different account", undefined, key);
     }
     if (this.accounts && ANSWER_SCOPED.has(id) && !this.accounts.has(String(item.accountId).toLowerCase())) {
       throw new VenlyRequestError("account-out-of-scope", "This client is not bound to the account that owns this resource.");

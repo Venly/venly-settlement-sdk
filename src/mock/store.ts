@@ -334,8 +334,8 @@ function badRequest(ctx: HandlerContext, message: string): never {
 function idempotencyConflict(ctx: HandlerContext): never {
   mockError(
     {
-      status: 409,
-      code: "concurrent-modification",
+      status: 422,
+      code: "idempotency-conflict",
       message:
         "This idempotency key was already used for a different request body, or for an " +
         "attempt that failed. A failed attempt is never retried under the same key - issue a " +

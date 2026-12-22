@@ -131,7 +131,7 @@ test("payouts: idempotency replays the same payout, conflicts on drift", async (
 
   await assert.rejects(
     f.payouts.request(PAYOUTS_ACCT, { ...body, cryptoAmount: 76 }),
-    (err) => err instanceof VenlyApiError && err.status === 409,
+    (err) => err instanceof VenlyApiError && err.status === 422,
     "same key + different body is a conflict",
   );
 });

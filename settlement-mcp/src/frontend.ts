@@ -573,7 +573,7 @@ const JOURNEY_RUNTIME: Record<JourneyKey, {
 
 const RUNTIME_CONTRACT_SCHEMA = z.object({
   runtimeMode: z.enum(["mock", "staging", "production"]),
-  requiredPackages: z.record(z.string()),
+  requiredPackages: z.record(z.string(), z.string()),
   requiredHooks: z.array(z.object({ import: z.string(), from: z.string() })),
   demoBindings: z.array(z.object({ import: z.string(), from: z.string() })).optional(),
   provider: z.object({
