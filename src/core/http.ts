@@ -1,3 +1,4 @@
+import { abortable } from "./abort.js";
 import { TokenManager } from "./auth.js";
 import { parseJson, stringifyJson } from "./decimal.js";
 import {
@@ -114,16 +115,6 @@ function defaultRetry(method: string, body: unknown): RetryClass {
   if (method !== "POST" && method !== "PATCH") return "safe";
   const key = (body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
   return typeof key === "string" && key ? "keyed" : "once";
-}
-
-/** Rejects with the signal's reason when it fires before `work` settles. */
-function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    if (signal.aborted) return stop();
-    signal.addEventListener("abort", stop, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
-  });
 }
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> => {
@@ -249,6 +240,7 @@ export class HttpClient implements Transport {
     const fits = (delayMs: number) => Date.now() - run.started + delayMs < run.timeoutMs;
 
     for (;;) {
+      if (signal.aborted) throw interrupted();
       const token = await this.token(signal, backoff).catch((error: unknown) => {
         if (signal.aborted) throw interrupted();
         if (error instanceof VenlyAuthError) throw error;

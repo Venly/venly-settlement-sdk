@@ -160,6 +160,8 @@ export class VenlyFinanceClient {
         clientId: options.clientId,
         clientSecret: options.clientSecret,
         fetch: fetchImpl,
+        // Short enough that a call can still try a second time within its own deadline.
+        timeoutMs: Math.min(Math.ceil((options.timeoutMs ?? 60_000) / 3), 15_000),
       });
       this.http = new HttpClient({
         baseUrl: options.baseUrl ?? env.base,

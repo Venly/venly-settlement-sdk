@@ -1,3 +1,4 @@
+import { abortable } from "./abort.js";
 import { VenlyAuthError } from "./errors.js";
 
 export interface TokenManagerOptions {
@@ -7,6 +8,12 @@ export interface TokenManagerOptions {
   fetch: typeof fetch;
   /** Seconds subtracted from the token lifetime before it counts as expired. Default 30. */
   expirySkewSeconds?: number;
+  /**
+   * Give up on a token request after this many ms. Callers share one request, so
+   * without a limit of its own a hanging one would block every later call.
+   * Default 15000.
+   */
+  timeoutMs?: number;
 }
 
 interface CachedToken {
@@ -28,7 +35,7 @@ export class TokenManager {
   private inflight: Promise<string> | null = null;
 
   constructor(opts: TokenManagerOptions) {
-    this.opts = { ...opts, expirySkewSeconds: opts.expirySkewSeconds ?? 30 };
+    this.opts = { ...opts, expirySkewSeconds: opts.expirySkewSeconds ?? 30, timeoutMs: opts.timeoutMs ?? 15_000 };
   }
 
   async getToken(): Promise<string> {
@@ -58,11 +65,16 @@ export class TokenManager {
       client_id: this.opts.clientId,
       client_secret: this.opts.clientSecret,
     });
-    const res = await this.opts.fetch(this.opts.tokenUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body.toString(),
-    });
+    const signal = AbortSignal.timeout(this.opts.timeoutMs);
+    const res = await abortable(
+      this.opts.fetch(this.opts.tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+        signal,
+      }),
+      signal,
+    );
     if (!res.ok) {
       let errBody: unknown;
       try {

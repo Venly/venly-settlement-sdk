@@ -203,6 +203,28 @@ test("aborting rejects with the caller's reason, before and during a call", asyn
   assert.equal(fetch.apiCalls().length, 1);
 });
 
+test("a token request that hangs is given up in time to try another", async () => {
+  const fetch = mockFetch((url) => requested(url), { tokens: (n) => (n === 1 ? new Promise(() => {}) : tokenResponse()) });
+  const client = new VenlyFinanceClient(clientOptions(fetch, { timeoutMs: 1_500 }));
+  assert.deepEqual((await Promise.all([client.parties.get("a"), client.parties.get("b")])).map((p) => p.id), ["a", "b"]);
+});
+
+test("aborting never leaves a rejection nobody handles", async () => {
+  const loose = [];
+  const note = (reason) => loose.push(reason);
+  process.on("unhandledRejection", note);
+  const during = new AbortController();
+  const fetch = mockFetch(() => ok({ id: "a" }), {
+    tokens: () => { during.abort(new Error("left")); throw dropped(); },
+  });
+  const client = new VenlyFinanceClient(clientOptions(fetch));
+  await failure(client.parties.get("a", { signal: AbortSignal.abort() }));
+  await failure(client.parties.get("a", { signal: during.signal }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  process.off("unhandledRejection", note);
+  assert.deepEqual(loose, []);
+});
+
 test("a token endpoint that blips is retried; one that refuses the credentials is not", async () => {
   const answers = [() => jsonResponse({}, { status: 503 }), () => { throw dropped(); }, () => tokenResponse()];
   const flaky = mockFetch((url) => requested(url), { tokens: (n) => answers[n - 1]() });
