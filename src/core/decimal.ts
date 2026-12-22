@@ -48,7 +48,9 @@ export function wireAmount(field: string, value: unknown): DecimalLiteral {
       `${field} ${value} has more digits than a JavaScript number holds exactly. Pass the amount as a string.`,
     );
   }
-  return new DecimalLiteral(typeof value === "string" && !/[eE]/.test(value) ? value : plain);
+  // Leading zeros are not JSON. Trailing ones are kept: they are the caller's precision.
+  const asTyped = typeof value === "string" && !/[eE]/.test(value);
+  return new DecimalLiteral(asTyped ? value.replace(/^(-?)0+(?=\d)/, "$1") : plain);
 }
 
 /** `JSON.stringify` that writes `DecimalLiteral`s as numbers with every digit kept. */

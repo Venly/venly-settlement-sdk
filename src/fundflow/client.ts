@@ -121,6 +121,7 @@ export class FundflowClient {
         fetch: fetchImpl,
         maxAttempts: options.maxAttempts,
         timeoutMs: options.timeoutMs,
+        deduplicates: false,
         onEvent: options.onEvent,
       });
     }

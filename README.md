@@ -277,11 +277,13 @@ try {
 } catch (err) {
   if (!(err instanceof VenlyError)) throw err;
   if (err.outcome === "not_applied") {
-    // Refused. Nothing moved. Fix the cause and use a new key: a failed one is spent.
+    // Refused, and nothing moved. Fix the cause and use a new key: this one is spent.
+    // Only if this was the first attempt. After an unclear one, keep calling pay().
     if (err instanceof VenlyApiError) console.error(err.status, err.code, err.traceCode);
   } else {
     // "unknown" or "applied": the money may have left. The same call again
-    // returns the original payout. A new key could pay twice.
+    // returns the original payout. A new key could pay twice, so record that this
+    // key is open before you retry, and let a person look if it stays unclear.
     await pay();
   }
 }
@@ -296,7 +298,10 @@ try {
 | `VenlyAuthError` | The token endpoint refused the credentials. |
 
 Every one carries `outcome`, and where they apply `idempotencyKey`, `attempts` and
-`correlationId`.
+`correlationId`. `outcome` is about that one call. It cannot know about an earlier
+call under the same key, so a refusal after an unclear attempt settles nothing.
+`422 idempotency-conflict` means the key was used before: with a different body, or for
+a request that failed. Look up the payment before choosing a new key.
 
 ### One client per customer, and seeing what it does
 

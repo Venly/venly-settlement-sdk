@@ -96,6 +96,7 @@ export {
   type FiatTransferDraft,
   type StagedRequest,
   mayHaveGoneThrough,
+  stillUnresolved,
   type StagedTransferOptions,
   type StagedTransferState,
   type TransferDraft,

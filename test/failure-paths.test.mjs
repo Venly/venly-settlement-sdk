@@ -156,6 +156,53 @@ test("client.request() repeats a POST only when its body carries a key", async (
   assert.equal(keyed.fetch.apiCalls().length, 2);
 });
 
+test("the key on an error is always the one the API saw", async () => {
+  const raw = finance([refusal(503, "x"), refusal(503, "x"), refusal(503, "x")]);
+  const error = await failure(raw.client.request("POST", "/new-thing", { body: { idempotencyKey: "in-body" }, idempotencyKey: "in-header" }));
+  assert.equal(error.idempotencyKey, "in-body");
+  assert.equal(raw.fetch.apiCalls()[0].init.headers["Idempotency-Key"], "in-body");
+
+  const item = (idempotencyKey) => ({ paymentRequestReference: {}, amount: 1, currency: "USD", idempotencyKey });
+  for (const answer of [ok([]), dropped()]) {
+    const one = finance([answer, answer, answer].map((a) => (a instanceof Error ? a : () => a.clone())));
+    const single = await failure(one.client.paymentRequests.settleByReference(item(undefined)));
+    assert.notEqual(single.outcome, "not_applied");
+    assert.equal(single.idempotencyKey, bodies(one.fetch)[0][0].idempotencyKey);
+    const two = finance([answer, answer, answer].map((a) => (a instanceof Error ? a : () => a.clone())));
+    const several = await failure(two.client.paymentRequests.settleBatchByReference([item("a"), item("b")]));
+    assert.equal(several.idempotencyKey, undefined, "two keys, so the caller has to use its own");
+  }
+});
+
+test("losing the token after an unclear attempt does not turn it into a refusal", async () => {
+  const fetch = mockFetch(() => refusal(502, "bad-gateway"), {
+    tokens: (n) => (n === 1 ? tokenResponse({ expiresIn: -10 }) : jsonResponse({ error: "invalid_client" }, { status: 401 })),
+  });
+  const error = await failure(new VenlyFinanceClient(clientOptions(fetch)).payouts.request("acc-1", PAYOUT));
+  assert.equal(error.outcome, "unknown");
+  assert.ok(error.idempotencyKey);
+  assert.ok(error.cause instanceof VenlyAuthError);
+});
+
+test("a key refused on a fresh call says nothing about the request that used it first", async () => {
+  const { client } = finance([refusal(422, "idempotency-conflict")]);
+  const error = await failure(client.payouts.request("acc-1", { ...PAYOUT, idempotencyKey: "bill-7" }));
+  assert.equal(error.outcome, "unknown", "the first request may have been paid, with a slightly different body");
+});
+
+test("client.request() classifies by what the API does, however it is called", async () => {
+  const lower = finance([refusal(503, "x"), ok({})]);
+  await failure(lower.client.request("post", "/parties", { body: {} }));
+  assert.equal(lower.fetch.apiCalls().length, 1);
+  assert.equal(lower.fetch.apiCalls()[0].init.method, "POST");
+  const ramp = fundflow([refusal(503, "x"), ok({})]);
+  await failure(ramp.client.request("POST", "/v1/ramp-requests", { body: { amount: 5, idempotencyKey: "k" } }));
+  assert.equal(ramp.fetch.apiCalls().length, 1, "Fundflow ignores the key");
+  const versioned = fundflow([refusal(503, "x"), ok({})]);
+  await failure(versioned.client.request("PUT", "/v1/ramp-requests/r/amount", { body: { amount: 5, version: 2 } }));
+  assert.equal(versioned.fetch.apiCalls().length, 1);
+});
+
 test("empty idempotency keys are refused before sending", async () => {
   const { client, fetch } = finance([]);
   await assert.rejects(client.payouts.request("acc-1", { ...PAYOUT, idempotencyKey: " " }), { code: "invalid-idempotency-key" });
@@ -182,6 +229,13 @@ test("the deadline holds even when fetch ignores the signal or the token endpoin
   const error = await failure(new VenlyFinanceClient(clientOptions(fetch, { timeoutMs: 40 })).payouts.request("a", PAYOUT));
   assert.ok(error instanceof VenlyTimeoutError);
   assert.equal(error.outcome, "not_applied", "without a token nothing was sent");
+});
+
+test("a very long timeout is long, not instant", async () => {
+  for (const timeoutMs of [Infinity, 30 * 24 * 3600 * 1000]) {
+    const { client } = finance([async () => { await new Promise((r) => setTimeout(r, 15)); return ok(payout); }], { timeoutMs });
+    assert.equal((await client.payouts.request("acc-1", PAYOUT)).id, "p-1");
+  }
 });
 
 test("a Retry-After past the deadline fails now instead of waiting for nothing", async () => {
@@ -316,6 +370,27 @@ test("the tenant goes out on every call, one call can override it, and a malform
   assert.equal(fetch.apiCalls().length, 3);
 });
 
+test("a raw tenant header cannot switch a client to another tenant", async () => {
+  const fetch = mockFetch((url) => requested(url));
+  const bound = new VenlyFinanceClient(clientOptions(fetch, { tenantId: TENANT }));
+  for (const name of ["x-tenant-id", "X-Tenant-ID"]) {
+    await assert.rejects(bound.parties.get("a", { headers: { [name]: OTHER } }), { code: "invalid-tenant" });
+  }
+  assert.equal(fetch.calls.length, 0);
+  await new VenlyFinanceClient(clientOptions(fetch)).parties.get("a", { headers: { "X-Tenant-Id": TENANT, "X-Extra": "1" } });
+  const { headers } = fetch.apiCalls()[0].init;
+  assert.deepEqual(Object.entries(headers).filter(([name]) => /tenant/i.test(name)), [["x-tenant-id", TENANT]], "sent exactly once");
+  assert.equal(headers["X-Extra"], "1");
+});
+
+test("client.request() acts for the client's tenant too", async () => {
+  const fetch = mockFetch(() => ok([]));
+  const client = new VenlyFinanceClient(clientOptions(fetch, { tenantId: TENANT }));
+  await client.request("GET", "/pay-ins");
+  assert.equal(fetch.apiCalls()[0].init.headers["x-tenant-id"], TENANT);
+  await assert.rejects(client.request("GET", "/pay-ins", { headers: { "X-Tenant-Id": OTHER } }), { code: "invalid-tenant" });
+});
+
 test("a client bound to accounts reaches nothing else", async () => {
   const answers = { "/pay-ins/mine": { id: "mine", accountId: "ACC-1" }, "/pay-ins/theirs": { id: "theirs", accountId: "acc-2" } };
   const fetch = mockFetch((url) => {
@@ -356,7 +431,7 @@ test("IDs cannot change which endpoint is called", async () => {
 // ── Amounts ────────────────────────────────────────────────────────────
 
 test("a decimal string reaches the wire digit for digit, as the number the contract asks for", async () => {
-  const cases = { "1.000000000000000001": "1.000000000000000001", "10.50": "10.50", "12345678901234567890.123456789012345678": "12345678901234567890.123456789012345678", "1e-18": "0.000000000000000001" };
+  const cases = { "1.000000000000000001": "1.000000000000000001", "10.50": "10.50", "12345678901234567890.123456789012345678": "12345678901234567890.123456789012345678", "1e-18": "0.000000000000000001", "007.50": "7.50", "00": "0", "0.10": "0.10" };
   for (const [given, expected] of Object.entries(cases)) {
     const { client, fetch } = finance([ok(payout)]);
     await client.payouts.request("acc-1", { ...PAYOUT, cryptoAmount: given, idempotencyKey: "k" });
@@ -416,6 +491,17 @@ test("events tell the story of a call without IDs, amounts or secrets, and canno
   assert.ok(events.every((e) => e.operation === "requestPayout" && e.path === "/accounts/{accountId}/payouts"));
   assert.equal(events[1].correlationId, "corr-1");
   assert.doesNotMatch(JSON.stringify(events), /acc-1|secret|tok-|"r-1"|cryptoAmount/);
+});
+
+test("an async observer that fails does not end the process", async () => {
+  const loose = [];
+  const note = (reason) => loose.push(reason);
+  process.on("unhandledRejection", note);
+  const { client } = finance([ok(payout)], { onEvent: async () => { throw new Error("observer bug"); } });
+  await client.payouts.request("acc-1", PAYOUT);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  process.off("unhandledRejection", note);
+  assert.deepEqual(loose, []);
 });
 
 test("a failure event carries the outcome; errors carry the correlation ID and no credentials", async () => {

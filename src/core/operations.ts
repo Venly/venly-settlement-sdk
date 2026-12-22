@@ -129,10 +129,13 @@ export class Operations<Id extends string> {
 
   /** An array that answers a batch: one entry per item sent, each with a resource under `field`. */
   async batch<T>(id: Id, input: { body: unknown[] }, field: string, opts?: FinanceCallOptions): Promise<T[]> {
-    const items = await this.array<Json>(id, input, opts);
+    const { envelope, key } = await this.send(id, input, opts);
+    const items = envelope?.result;
     const complete =
-      items.length === input.body.length && items.every((item) => typeof (item[field] as Json | undefined)?.id === "string");
-    if (!complete) throw this.unusable(id, input, "not every batch item was answered", items);
+      Array.isArray(items) &&
+      items.length === input.body.length &&
+      items.every((item) => isObject(item) && isObject(item[field]) && typeof item[field].id === "string");
+    if (!complete) throw this.unusable(id, input, "not every batch item was answered", envelope, key);
     return items as T[];
   }
 
@@ -148,10 +151,7 @@ export class Operations<Id extends string> {
   ): Promise<{ envelope: Envelope | undefined; key?: string }> {
     const spec = this.table[id];
     this.checkScope(id, input);
-    const { tenantId = this.scope.tenantId, correlationId, idempotencyKey, headers, ...rest } = opts;
-    if (tenantId !== undefined && !UUID.test(tenantId)) {
-      throw new VenlyRequestError("invalid-tenant", "tenantId must be the tenant's UUID.");
-    }
+    const { correlationId, idempotencyKey, headers, tenantId, ...rest } = opts;
 
     let body = input.body;
     for (const field of spec.decimals ?? []) {
@@ -164,11 +164,10 @@ export class Operations<Id extends string> {
       ...rest,
       operation: { id, path: spec.path },
       retry: spec.retry,
-      idempotencyKey: key ?? idempotencyKey,
+      idempotencyKey: key ?? (spec.key ? undefined : idempotencyKey),
       headers: {
-        ...(tenantId === undefined ? {} : { "x-tenant-id": tenantId }),
+        ...withTenant(headers, tenantId ?? this.scope.tenantId),
         ...(correlationId === undefined ? {} : { "X-Correlation-Id": correlationId }),
-        ...headers,
       },
       ...(input.query ? { query: input.query as RequestOptions["query"] } : {}),
       ...(body === undefined ? {} : { body }),
@@ -255,6 +254,23 @@ export class Operations<Id extends string> {
   }
 }
 
+/**
+ * Headers that name exactly one tenant. A raw header, the only way before 0.9,
+ * may set it but not contradict it.
+ */
+export function withTenant(headers: Record<string, string> = {}, tenantId?: string): Record<string, string> {
+  const isTenant = ([name]: [string, string]) => name.toLowerCase() === "x-tenant-id";
+  const entries = Object.entries(headers);
+  const raw = entries.find(isTenant)?.[1];
+  const tenant = tenantId ?? raw;
+  if (tenant === undefined) return headers;
+  if (!UUID.test(tenant)) throw new VenlyRequestError("invalid-tenant", "tenantId must be the tenant's UUID.");
+  if (raw !== undefined && !same(raw, tenant)) {
+    throw new VenlyRequestError("invalid-tenant", "The x-tenant-id header names a different tenant than tenantId.");
+  }
+  return { ...Object.fromEntries(entries.filter((entry) => !isTenant(entry))), "x-tenant-id": tenant };
+}
+
 /** Reads that name no account but whose answer carries `accountId`. */
 const ANSWER_SCOPED: ReadonlySet<string> = new Set(["getPayIn"]);
 /** Reference data that belongs to no account. */
@@ -263,7 +279,7 @@ const ACCOUNT_FREE: ReadonlySet<string> = new Set(["listSupportedAssets"]);
 /**
  * The body is where the API reads the key, so the body's key wins and a missing
  * one is filled in. The header repeats it for logs along the way. A batch must
- * bring its own keys: generated ones could not be handed back per item.
+ * bring its own keys, and an error can only name one when there is one.
  */
 function withKey(body: unknown, at: string, fallback?: string): { body: unknown; key?: string } {
   const reject = (): never => {
@@ -272,8 +288,8 @@ function withKey(body: unknown, at: string, fallback?: string): { body: unknown;
   const valid = (key: unknown): key is string => typeof key === "string" && key.trim() !== "";
   const segments = segmentsOf(at);
   if (segments[0] === "[]") {
-    if (!Array.isArray(body) || !body.every((item) => isObject(item) && valid(item.idempotencyKey))) reject();
-    return { body };
+    if (!Array.isArray(body) || !body.every((item) => isObject(item) && valid(item.idempotencyKey))) return reject();
+    return { body, key: body.length === 1 ? body[0].idempotencyKey : undefined };
   }
   const parents = segments.slice(0, -1);
   const holder = parents.reduce<unknown>((node, name) => (node as Json | undefined)?.[name], body);

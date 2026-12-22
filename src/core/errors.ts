@@ -79,9 +79,10 @@ export class VenlyApiError extends VenlyError {
       ? `${first.code ?? "UNKNOWN"}: ${first.message ?? "no message"}` +
         (first.traceCode ? ` (traceCode ${first.traceCode})` : "")
       : `HTTP ${opts.status}`;
-    // A key still in use means the first attempt is running: its fate is open.
-    const inProgress = opts.status === 409 && first?.code === "idempotency-conflict";
-    const undecided = opts.status >= 500 || opts.status === 408 || inProgress;
+    // The key was used before. 409: that request is still running. 422: it
+    // failed, or it was a different one, which may have gone through.
+    const keyUsed = (opts.status === 409 || opts.status === 422) && first?.code === "idempotency-conflict";
+    const undecided = opts.status >= 500 || opts.status === 408 || keyUsed;
     super(`${opts.method} ${opts.path} failed with ${opts.status} – ${detail}`, {
       outcome: opts.outcome ?? (undecided && changesState(opts.method) ? "unknown" : "not_applied"),
       idempotencyKey: opts.idempotencyKey,

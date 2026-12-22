@@ -34,8 +34,13 @@ again. Read the resource before trying once more.
 `VenlyConnectionError` with the original on `cause`. `VenlyApiError` and
 `VenlyAuthError` keep their fields.
 
-**Missing results throw.** Where a malformed answer gave `undefined` or `[]`, you
-get a `VenlyResponseError`. `list()` still reports `resultPresent: false`.
+**Untrustworthy answers throw.** You get a `VenlyResponseError` where 0.8 returned
+`undefined` or `[]`, and also when the resource has no ID, is not the one you asked for,
+or belongs to another account or party. The error's `body` does not show up in logs, and
+is left out when the data is not yours. `list()` still reports `resultPresent: false`.
+
+**Tenant header.** `headers: { "x-tenant-id": … }` still works. It must be a UUID and must
+not contradict `tenantId`.
 
 **Amounts.** `0.1 + 0.2`, `NaN` and other numbers that are not what they look like
 are refused before sending. Pass decimal strings. Plain numbers of up to 15 digits
@@ -56,8 +61,16 @@ global `crypto`.
   unfamiliar one as unknown.
 - Pay-in sessions end at `PAYMENT_RECEIVED`. Follow the money with `payIns`.
 - Payment-request amounts have `crypto` as a decimal string.
-- `FinanceComponents["schemas"]` keeps the 0.8 names as aliases, except the three
-  `IdempotentResponse…` types, which described something the API does not send.
+- Fields the API can send as `null` are typed that way, so `!== undefined` is no longer
+  enough. On `Payout`: `rail`, `settledFiatAmount`, `sendTxHash`, `completedAt`,
+  `failureReason`. On `PayoutRoute`: `depositAddress`. On `VirtualBankAccount`: the bank
+  details and `referenceCode`. On `Webhook`: `name`.
+- Webhook `authenticationMethod.type` is `"API_KEY"` or `"BASIC_AUTHENTICATION"`. The old
+  names still work at runtime but no longer compile.
+- `FinanceComponents["schemas"]` keeps the 0.8 names as aliases, except the
+  `IdempotentResponse…` types, which described something the API does not send, and the
+  helpers `BatchItemFailure`, `CardProvider`, `Reference`, `Sort`, `SortOrder` and
+  `ResponseEnvelope`.
 
 ## Mock mode
 

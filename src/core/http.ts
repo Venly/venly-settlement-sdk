@@ -97,6 +97,8 @@ export interface HttpClientOptions {
   /** Total time per call: token, attempts and backoff together. Default 60000. */
   timeoutMs?: number;
   userAgent?: string;
+  /** Whether this API deduplicates writes by an `idempotencyKey` in the body. Default true. */
+  deduplicates?: boolean;
   /** Observes requests. Exceptions it throws are ignored. */
   onEvent?: (event: VenlyClientEvent) => void;
 }
@@ -111,10 +113,12 @@ function wasNotSent(error: unknown): boolean {
   return NOT_SENT.has(code ?? "") || NOT_SENT.has(cause?.code ?? "");
 }
 
-function defaultRetry(method: string, body: unknown): RetryClass {
+function defaultRetry(method: string, body: unknown, deduplicates: boolean): RetryClass {
+  const { idempotencyKey, version } = (body ?? {}) as { idempotencyKey?: unknown; version?: unknown };
+  // Repeating a versioned PUT that went through answers "stale version".
+  if (method === "PUT" && version !== undefined) return "once";
   if (method !== "POST" && method !== "PATCH") return "safe";
-  const key = (body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
-  return typeof key === "string" && key ? "keyed" : "once";
+  return deduplicates && typeof idempotencyKey === "string" && idempotencyKey ? "keyed" : "once";
 }
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> => {
@@ -148,12 +152,16 @@ export class HttpClient implements Transport {
       backoffMs: opts.backoffMs ?? 250,
       timeoutMs: opts.timeoutMs ?? 60_000,
       userAgent: opts.userAgent ?? "venly-sdk",
+      deduplicates: opts.deduplicates ?? true,
     };
   }
 
-  async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  async request<T>(verb: string, path: string, options: RequestOptions = {}): Promise<T> {
+    // fetch sends "post" as POST, so it has to be classified as one.
+    const method = verb.toUpperCase();
     const started = Date.now();
-    const timeoutMs = options.timeoutMs ?? this.opts.timeoutMs;
+    // Timers beyond 2^31-1 ms fire at once.
+    const timeoutMs = Math.min(options.timeoutMs ?? this.opts.timeoutMs, 2 ** 31 - 1);
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new DeadlineReached()), timeoutMs);
     const cancel = () => deadline.abort(options.signal?.reason);
@@ -162,7 +170,7 @@ export class HttpClient implements Transport {
     const attempt = { count: 0 };
     const emit = (event: Pick<VenlyClientEvent, "type"> & Partial<VenlyClientEvent>) => {
       try {
-        this.opts.onEvent?.({
+        const seen: unknown = this.opts.onEvent?.({
           operation: options.operation?.id,
           method,
           path: options.operation?.path,
@@ -170,6 +178,8 @@ export class HttpClient implements Transport {
           elapsedMs: Date.now() - started,
           ...event,
         });
+        // An async observer reports its failure here instead of ending the process.
+        void Promise.resolve(seen).catch(() => {});
       } catch {
         // An observer must never change what happens to a payment.
       }
@@ -200,7 +210,7 @@ export class HttpClient implements Transport {
   ): Promise<T> {
     const { signal, attempt, emit } = run;
     const writes = method !== "GET" && method !== "HEAD";
-    const retry = options.retry ?? defaultRetry(method, options.body);
+    const retry = options.retry ?? defaultRetry(method, options.body, this.opts.deduplicates);
     const url = this.buildUrl(path, options.query);
     const payload = options.body === undefined ? undefined : stringifyJson(options.body);
     const headers: Record<string, string> = {
@@ -209,8 +219,11 @@ export class HttpClient implements Transport {
       ...options.headers,
     };
     if (payload !== undefined) headers["Content-Type"] = "application/json";
+    // The key the API sees is the one in the body. It is also the one to report.
+    const bodyKey = (options.body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
+    const key = typeof bodyKey === "string" ? bodyKey : options.idempotencyKey;
     if (method === "POST" || method === "PUT" || method === "PATCH") {
-      headers["Idempotency-Key"] = options.idempotencyKey ?? crypto.randomUUID();
+      headers["Idempotency-Key"] = key ?? crypto.randomUUID();
     }
 
     /** True from the first send that may have reached the API without a clear refusal. */
@@ -220,7 +233,7 @@ export class HttpClient implements Transport {
       method,
       path,
       attempts: attempt.count,
-      idempotencyKey: retry === "keyed" ? headers["Idempotency-Key"] : undefined,
+      idempotencyKey: retry === "keyed" ? key : undefined,
       outcome: (undecided && writes ? "unknown" : "not_applied") as RequestOutcome,
     });
     /** Our own deadline becomes a typed error; the caller's abort keeps its reason. */
@@ -243,7 +256,8 @@ export class HttpClient implements Transport {
       if (signal.aborted) throw interrupted();
       const token = await this.token(signal, backoff).catch((error: unknown) => {
         if (signal.aborted) throw interrupted();
-        if (error instanceof VenlyAuthError) throw error;
+        // Once an attempt may have gone through, that matters more than why the next one could not start.
+        if (error instanceof VenlyAuthError && !undecided) throw error;
         throw new VenlyConnectionError("could not get an access token", { ...context(), cause: error });
       });
       headers["Authorization"] = `Bearer ${token}`;
@@ -309,7 +323,7 @@ export class HttpClient implements Transport {
       const failure = this.apiError(
         res.status,
         body,
-        { ...context(), outcome: undecided && writes && !settled ? "unknown" : undefined },
+        { ...context(), outcome: !undecided || !writes ? undefined : settled ? "not_applied" : "unknown" },
         correlationId,
       );
       // The key is held by an attempt that is still running: the documented

@@ -4,7 +4,7 @@ import { TokenManager } from "../core/auth.js";
 import { exactDecimal, type DecimalInput } from "../core/decimal.js";
 import { VenlyRequestError } from "../core/errors.js";
 import { HttpClient, type RequestOptions, type Transport, type VenlyClientEvent } from "../core/http.js";
-import { Operations, type FinanceCallOptions } from "../core/operations.js";
+import { Operations, withTenant, type FinanceCallOptions } from "../core/operations.js";
 import { iteratePages, type Page, type PageParams } from "../core/pagination.js";
 import { FinanceMockTransport, type VenlyFinanceMock } from "../mock/finance.js";
 
@@ -139,6 +139,7 @@ export class VenlyFinanceClient {
 
   private readonly http: Transport;
   private readonly bound: boolean;
+  private readonly tenantId?: string;
 
   /**
    * Mock controls (call log, failNext, advanceVerification, advanceTransfer,
@@ -173,6 +174,7 @@ export class VenlyFinanceClient {
       });
     }
     this.bound = options.accountIds !== undefined;
+    this.tenantId = options.tenantId;
     const api: Api = new Operations(this.http, financeOperations, {
       tenantId: options.tenantId,
       accountIds: options.accountIds,
@@ -203,13 +205,11 @@ export class VenlyFinanceClient {
    * PATCH is only retried after an ambiguous failure when its body carries an
    * `idempotencyKey`. Not available on a client bound to `accountIds`.
    */
-  request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
+  async request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
     if (this.bound) {
-      return Promise.reject(
-        new VenlyRequestError("account-out-of-scope", "client.request() cannot be limited to the bound accounts."),
-      );
+      throw new VenlyRequestError("account-out-of-scope", "client.request() cannot be limited to the bound accounts.");
     }
-    return this.http.request<T>(method, path, options);
+    return this.http.request<T>(method, path, { ...options, headers: withTenant(options?.headers, this.tenantId) });
   }
 }
 

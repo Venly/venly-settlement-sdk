@@ -53,13 +53,19 @@ export type StagedTransferState =
     };
 
 /**
- * Whether a failed write may still have been carried out. SDK errors say so
- * themselves (`outcome`); for anything else only a 4xx proves it was refused.
+ * Whether a failed write may still have been carried out. SDK 0.9 errors say so
+ * themselves (`outcome`). For anything else only a 4xx proves it was refused,
+ * apart from a timeout (408) and a key whose first attempt is still running.
  */
 export function mayHaveGoneThrough(error: unknown): boolean {
-  const { outcome, status } = (error ?? {}) as { outcome?: string; status?: number };
+  const { outcome, status, errors } = (error ?? {}) as {
+    outcome?: string;
+    status?: number;
+    errors?: { code?: string }[];
+  };
   if (outcome !== undefined) return outcome !== "not_applied";
-  return status === undefined || status >= 500;
+  const running = status === 409 && errors?.[0]?.code === "idempotency-conflict";
+  return status === undefined || status >= 500 || status === 408 || running;
 }
 
 /**
@@ -86,6 +92,18 @@ export function validateDraft(draft: TransferDraft): string[] {
     if (!draft.body.chain) issues.push("chain is required for a crypto transfer");
   }
   return issues;
+}
+
+/**
+ * Whether a payment is still unresolved after another attempt failed. Once one
+ * attempt may have gone through, a later refusal proves nothing about it: "no
+ * funds" can be the first payment having spent them. Only a success settles it,
+ * or the API saying that the original under this key failed.
+ */
+export function stillUnresolved(before: boolean, error: unknown): boolean {
+  const { status, errors } = (error ?? {}) as { status?: number; errors?: { code?: string }[] };
+  const originalFailed = status === 422 && errors?.[0]?.code === "idempotency-conflict";
+  return before ? !originalFailed : mayHaveGoneThrough(error);
 }
 
 export interface StagedTransferOptions {
@@ -130,8 +148,12 @@ export class StagedTransferController {
 
   getSnapshot = (): StagedTransferState => this.#state;
 
-  /** Validate and freeze the draft; pins the idempotency key. */
+  /**
+   * Validate and freeze the draft; pins the idempotency key. Refused while an
+   * earlier submission is unresolved: `confirm()` that one first.
+   */
   stage(draft: TransferDraft): boolean {
+    if (this.#state.phase === "failed" && this.#state.unresolved) return false;
     const issues = validateDraft(draft);
     if (issues.length > 0) {
       this.#set({ phase: "draft", issues });
@@ -172,6 +194,7 @@ export class StagedTransferController {
     const staged =
       state.phase === "staged" || (state.phase === "failed" && state.unresolved) ? state.staged : undefined;
     if (!staged) return;
+    const unresolved = state.phase === "failed";
     this.#set({ phase: "submitting", staged });
 
     let transfer: Transfer;
@@ -193,7 +216,7 @@ export class StagedTransferController {
         staged,
         error,
         reason: "submit-error",
-        unresolved: mayHaveGoneThrough(error),
+        unresolved: stillUnresolved(unresolved, error),
       });
       return;
     }
@@ -236,14 +259,19 @@ export class StagedTransferController {
           staged.draft.senderAccountId,
           transfer.id ?? "",
         );
-        if (this.#disposed) return;
+        if (this.#disposed || !this.#shows(staged)) return;
         const next = this.#applyTransfer(staged, fresh);
         if (next.phase === "pending") this.#poll(staged, fresh, startedAt);
       } catch {
         // Transient read failure: keep the last known state and try again.
-        if (!this.#disposed) this.#poll(staged, transfer, startedAt);
+        if (!this.#disposed && this.#shows(staged)) this.#poll(staged, transfer, startedAt);
       }
     }, interval);
+  }
+
+  /** False once `reset()` or a new draft replaced it: a late poll must not bring it back. */
+  #shows(staged: StagedRequest): boolean {
+    return "staged" in this.#state && this.#state.staged === staged;
   }
 
   #clearPoll(): void {

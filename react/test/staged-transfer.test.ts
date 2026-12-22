@@ -5,6 +5,7 @@ import {
   validateDraft,
   type TransferDraft,
   mayHaveGoneThrough,
+  stillUnresolved,
 } from "../src/flows/staged-transfer.js";
 import { mockClients, waitFor } from "./helpers.js";
 import type { VenlyClients } from "../src/provider.js";
@@ -166,10 +167,54 @@ test("a refused submit cannot be confirmed again: its key is spent", async () =>
   c.dispose();
 });
 
+test("a refusal after an unclear attempt does not unlock a new payment", async () => {
+  for (const refusal of ["VALIDATION_ERROR", { status: 429, code: "slow-down", message: "wait" }, { status: 402, code: "insufficient-funds", message: "spent" }] as const) {
+    const clients = mockClients();
+    const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+    c.stage(await seededDraft(clients));
+    clients.finance.mock!.failNext({ status: 503, code: "unavailable", message: "gone" });
+    await c.confirm();
+    clients.finance.mock!.failNext(refusal);
+    await c.confirm();
+    const s = c.getSnapshot();
+    assert.ok(s.phase === "failed" && s.unresolved, "the first attempt is still open");
+    assert.equal(c.stage(await seededDraft(clients)), false, "and nothing new can be staged over it");
+    await c.confirm();
+    assert.notEqual(c.getSnapshot().phase, "failed", "the same request can still be confirmed");
+    const keys = clients.finance.mock!.calls.filter((call) => /transfers\/(fiat|crypto)$/.test(call.path)).map((call) => call.idempotencyKey);
+    assert.equal(new Set(keys).size, 1);
+    c.dispose();
+  }
+});
+
+test("stillUnresolved: only the API saying the original failed settles an open attempt", () => {
+  const spent = { status: 422, errors: [{ code: "idempotency-conflict" }] };
+  assert.equal(stillUnresolved(true, { status: 400, outcome: "not_applied" }), true);
+  assert.equal(stillUnresolved(true, spent), false);
+  assert.equal(stillUnresolved(false, { ...spent, outcome: "unknown" }), true, "the key belongs to some other request");
+  assert.equal(stillUnresolved(false, { status: 400, outcome: "not_applied" }), false);
+});
+
+test("a poll that answers after reset() does not bring the old transfer back", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  c.stage(await seededDraft(clients));
+  await c.confirm();
+  clients.finance.mock!.delayNext(40, "GET /accounts/{accountId}/transfers/{transferId}");
+  await new Promise((resolve) => setTimeout(resolve, 20)); // the poll is waiting for its answer
+  c.reset();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(c.getSnapshot().phase, "draft");
+  c.dispose();
+});
+
 test("mayHaveGoneThrough: only a clear refusal counts as not sent", () => {
   assert.equal(mayHaveGoneThrough(new TypeError("fetch failed")), true);
   assert.equal(mayHaveGoneThrough({ status: 503 }), true, "SDK 0.8 errors carry no outcome");
   assert.equal(mayHaveGoneThrough({ status: 400 }), false);
+  assert.equal(mayHaveGoneThrough({ status: 408 }), true);
+  assert.equal(mayHaveGoneThrough({ status: 409, errors: [{ code: "idempotency-conflict" }] }), true, "still running");
+  assert.equal(mayHaveGoneThrough({ status: 409, errors: [{ code: "concurrent-modification" }] }), false);
   assert.equal(mayHaveGoneThrough({ status: 503, outcome: "not_applied" }), false);
   assert.equal(mayHaveGoneThrough({ outcome: "applied" }), true);
 });

@@ -4,7 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import type { Party, Payout, Transfer } from "@venlyfinance/sdk";
 import type { CryptoTransferDraft } from "@venlyfinance/react";
 import {
-  mayHaveGoneThrough,
+  stillUnresolved,
   useAccounts,
   useAccountSupportedAssets,
   useCreateCryptoTransfer,
@@ -133,6 +133,8 @@ export function parseAmountInput(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const amount = Number(trimmed);
+  // More digits than a number holds would be reviewed and sent rounded.
+  if (trimmed.replace(/\D/g, "").replace(/^0+/, "").length > 15) return null;
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
@@ -1736,6 +1738,10 @@ export function PayoutSendFlow({
   className,
 }: PayoutSendFlowProps): ReactElement {
   const request = useRequestPayout();
+  // Outlives a single attempt: see stillUnresolved().
+  const [maybeSent, setMaybeSent] = useState(false);
+  const submit = (input: NonNullable<typeof request.variables>) =>
+    request.mutate(input, { onError: (error) => setMaybeSent((before) => stillUnresolved(before, error)) });
   const [flow, setFlow] = useState<PayoutStep>({ step: "pick" });
   const [reportedId, setReportedId] = useState<string | null>(null);
 
@@ -1766,7 +1772,7 @@ export function PayoutSendFlow({
 
   if (flow.step === "step-up") {
     const { staged } = flow;
-    const unresolved = request.isError && mayHaveGoneThrough(request.error);
+    const unresolved = request.isError && maybeSent;
     return (
       <div className={className} style={{ display: "flex", flexDirection: "column", gap: "var(--space-lg)", ...style }}>
         <StepUpConfirm
@@ -1778,7 +1784,7 @@ export function PayoutSendFlow({
           onConfirmed={() => {
             // One key per staged draft: a retry of this confirm carries the
             // SAME key and the API replays the original payout.
-            request.mutate({
+            submit({
               accountId: accountId ?? "",
               body: {
                 payoutRouteId: staged.route.id,
@@ -1792,9 +1798,10 @@ export function PayoutSendFlow({
           <SubmitFailure
             error={request.error}
             unresolved={unresolved}
-            onCheckAgain={() => request.variables && request.mutate(request.variables)}
+            onCheckAgain={() => request.variables && submit(request.variables)}
             onStartOver={() => {
               request.reset();
+              setMaybeSent(false);
               setFlow({ step: "amount", recipient: staged.recipient });
             }}
           />

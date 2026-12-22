@@ -32,6 +32,7 @@ function surface(spec) {
     const next = [...seen, raw];
     const merged = shape(raw);
     const entry = out.get(at) ?? { types: new Set(), values: new Set(), required };
+    entry.nullable ||= raw.nullable === true || [raw.type].flat().includes("null");
     for (const type of [merged.type].flat()) if (type && type !== "null") entry.types.add(type);
     for (const value of raw.enum ?? []) if (value !== null) entry.values.add(String(value));
     out.set(at, entry);
@@ -47,8 +48,11 @@ function surface(spec) {
       if (!op) continue;
       const at = `${verb.toUpperCase()} ${normal(path)}`;
       out.set(at, { types: new Set(), values: new Set() });
+      // Names matter: scope and identity checks are derived from them.
+      const names = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+      if (names.length) out.set(`${at} path ${names}`, { types: new Set(), values: new Set() });
       for (const param of [...(item.parameters ?? []), ...(op.parameters ?? [])].map(deref)) {
-        if (param.in !== "path") out.set(`${at} request ?${param.name}`, { types: new Set(), values: new Set(), required: !!param.required });
+        if (param.in !== "path") walk(param.schema, `${at} request ?${param.name}`, !!param.required, []);
       }
       const body = json(deref(op.requestBody)?.content);
       if (body) walk(body, `${at} request body`, true, []);
@@ -79,12 +83,16 @@ export function compare(before, after) {
     if (gone.length) (request ? breaking : additive).push(`no longer listed: ${at} ${gone}`);
     if (added.length) additive.push(`new value: ${at} ${added}`);
     if (request && is.required && !was.required) breaking.push(`now required: ${at}`);
+    if (request && was.nullable && !is.nullable) breaking.push(`null no longer accepted: ${at}`);
+    // Callers already handle an optional field that is missing.
+    if (!request && is.nullable && !was.nullable) (was.required ? breaking : additive).push(`null now possible: ${at}`);
   }
   for (const [at, is] of now) {
     if (old.has(at)) continue;
     // A required field inside something the caller already sends breaks them; one in a new object does not.
+    const parameter = / request \?[^.[]+$/.test(at) && old.has(at.split(" request ")[0]);
     const parent = at.replace(/(\.[^.[\]\s]+|\[\])$/, "");
-    if (at.includes(" request ") && is.required && old.has(parent) && parent !== at) breaking.push(`new required field: ${at}`);
+    if (at.includes(" request ") && is.required && (parameter || (old.has(parent) && parent !== at))) breaking.push(`new required field: ${at}`);
     else additive.push(`new: ${at}`);
   }
   return { breaking, additive };
@@ -102,7 +110,7 @@ async function main(args) {
   }
   let code = 0;
   for (const [api, url] of Object.entries(SOURCES)) {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     const text = await res.text();
     if (!res.ok || !/^openapi:/m.test(text)) throw new Error(`${url} did not return an OpenAPI document (HTTP ${res.status})`);
     if (text === readFileSync(vendored(api), "utf8")) {
