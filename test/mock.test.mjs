@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { VenlyFinanceClient, FundflowClient, VenlyApiError } from "../dist/esm/index.js";
+import { VenlyFinanceClient, FundflowClient, VenlyApiError, VenlyResponseError } from "../dist/esm/index.js";
 
 const mockFinance = () => new VenlyFinanceClient({ environment: "mock" });
 const mockFundflow = () => new FundflowClient({ environment: "mock" });
@@ -79,7 +79,7 @@ test("mock: every namespace method returns a plausible fixture", async () => {
     [
       "wallets.list",
       f.wallets.list(acct),
-      // Contract 1.3.0: balance rows (no wallet wrapper), amounts as numbers.
+      // One row per asset, amounts as numbers for display.
       (r) => r.items[0].asset === "USDC" && r.items[0].amount.total === 15521.0,
     ],
     [
@@ -116,7 +116,7 @@ test("mock: every namespace method returns a plausible fixture", async () => {
         idempotencyKey: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
       }),
       // response amount is the {fiat, crypto} object, never the request's number
-      (r) => r.amount.fiat === 25 && r.amount.crypto === 25 && r.status === "RESERVED",
+      (r) => r.amount.fiat === 25 && r.amount.crypto === "25" && r.status === "RESERVED",
     ],
     [
       "paymentRequests.settle",
@@ -384,12 +384,10 @@ test("mock: error presets teach each API's real codes", async () => {
 
 test("mock: literal route shadows {id} template, same as the live router", async () => {
   const ff = mockFundflow();
-  // get("export") routes to the CSV endpoint exactly as the real API would;
-  // the SDK method then unwraps a string to undefined (no valid DTO). Pin the
-  // routing and the degraded result, and pin that a real UUID still hits the
-  // by-id route.
-  const shadowed = await ff.rampRequests.get("export");
-  assert.equal(shadowed, undefined, "shadowed call must not fabricate a DTO");
+  // get("export") routes to the CSV endpoint exactly as the real API would, and
+  // CSV is not a ramp request. Pin the routing, that the call says so, and that
+  // a real UUID still hits the by-id route.
+  await assert.rejects(ff.rampRequests.get("export"), VenlyResponseError, "shadowed call must not fabricate a DTO");
   assert.equal(ff.mock.calls.at(-1).route, "GET /v1/ramp-requests/export");
   const real = await ff.rampRequests.get("123e4567-e89b-12d3-a456-426614174000");
   assert.equal(real.version, 0);

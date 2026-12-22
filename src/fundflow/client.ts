@@ -1,6 +1,9 @@
 import type { components, operations } from "../generated/fundflow.js";
+import { fundflowOperations, type FundflowOperationId } from "../generated/fundflow-operations.js";
 import { TokenManager } from "../core/auth.js";
-import { HttpClient, type RequestOptions, type Transport } from "../core/http.js";
+import type { DecimalInput } from "../core/decimal.js";
+import { HttpClient, type RequestOptions, type Transport, type VenlyClientEvent } from "../core/http.js";
+import { Operations, type CallOptions } from "../core/operations.js";
 import { iteratePages, type Page, type PageParams } from "../core/pagination.js";
 import { FundflowMockTransport, type VenlyFundflowMock } from "../mock/fundflow.js";
 
@@ -11,25 +14,12 @@ type Query<Op extends keyof operations> = operations[Op]["parameters"] extends {
   ? NonNullable<Q>
   : never;
 
-export type CallOptions = Pick<RequestOptions, "headers" | "signal" | "idempotencyKey">;
+export type { CallOptions };
 
-interface Envelope<T> {
-  success?: boolean;
-  result?: T;
-  pagination?: schemas["Pagination"];
-}
+type Api = Operations<FundflowOperationId>;
 
-function unwrap<T>(res: Envelope<T>): T {
-  return res.result as T;
-}
-
-function unwrapPage<T>(res: Envelope<T[]>): Page<T> {
-  return {
-    items: Array.isArray(res.result) ? res.result : [],
-    resultPresent: Array.isArray(res.result),
-    pagination: res.pagination,
-  };
-}
+/** Amount fields accept a decimal string as well as a number. */
+type Amounts<T, K extends keyof T> = Omit<T, K> & { [P in K]: undefined extends T[P] ? DecimalInput | undefined : DecimalInput };
 
 export type FundflowEnvironment = "production" | "staging" | "qa";
 
@@ -41,7 +31,12 @@ export interface FundflowCredentialOptions {
   baseUrl?: string;
   tokenUrl?: string;
   fetch?: typeof fetch;
+  /** Total attempts per request including the first. Default 3. */
   maxAttempts?: number;
+  /** Total time per call in ms: token, attempts and backoff together. Default 60000. */
+  timeoutMs?: number;
+  /** Observe requests, retries and failures, e.g. for logs or metrics. */
+  onEvent?: (event: VenlyClientEvent) => void;
 }
 
 /**
@@ -57,6 +52,8 @@ export interface FundflowMockOptions {
   tokenUrl?: string;
   fetch?: typeof fetch;
   maxAttempts?: number;
+  timeoutMs?: number;
+  onEvent?: (event: VenlyClientEvent) => void;
 }
 
 export type FundflowClientOptions = FundflowCredentialOptions | FundflowMockOptions;
@@ -68,8 +65,7 @@ const FUNDFLOW_URLS: Record<FundflowEnvironment, { base: string; token: string }
   },
   staging: {
     base: "https://api-fundflow-staging.venly.io",
-    token:
-      "https://login-sandbox.venly.io/auth/realms/VenlyFinance/protocol/openid-connect/token",
+    token: "https://login-staging.venly.io/auth/realms/VenlyFinance/protocol/openid-connect/token",
   },
   qa: {
     base: "https://api-fundflow-qa.venly.io",
@@ -81,6 +77,10 @@ const FUNDFLOW_URLS: Record<FundflowEnvironment, { base: string; token: string }
  * Client for the Fundflow API: on/off-ramp requests with four-eyes
  * (maker-checker) approvals, fee calculation and reference data.
  * Company/user admin endpoints are reachable through `request()`.
+ *
+ * Fundflow does not deduplicate writes: there is no idempotency key. The SDK
+ * therefore never repeats one after an unclear failure. On a `VenlyError` with
+ * `outcome: "unknown"`, read the ramp request (or the list) before trying again.
  */
 export class FundflowClient {
   readonly rampRequests: RampRequestsResource;
@@ -118,61 +118,47 @@ export class FundflowClient {
         tokenManager,
         fetch: fetchImpl,
         maxAttempts: options.maxAttempts,
+        timeoutMs: options.timeoutMs,
+        onEvent: options.onEvent,
       });
     }
-    this.rampRequests = new RampRequestsResource(this.http);
-    this.fees = new FeesResource(this.http);
-    this.referenceData = new ReferenceDataResource(this.http);
-    this.bankAccounts = new CompanyBankAccountsResource(this.http);
-    this.companyWallets = new CompanyWalletsResource(this.http);
+    const api: Api = new Operations(this.http, fundflowOperations);
+    this.rampRequests = new RampRequestsResource(api);
+    this.fees = new FeesResource(api);
+    this.referenceData = new ReferenceDataResource(api);
+    this.bankAccounts = new CompanyBankAccountsResource(api);
+    this.companyWallets = new CompanyWalletsResource(api);
   }
 
-  /** Escape hatch with auth, retries and idempotency still applied. */
+  /**
+   * Escape hatch for endpoints without a named wrapper. Auth, deadline and
+   * errors still apply; the result is the raw envelope, unchecked.
+   */
   request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
     return this.http.request<T>(method, path, options);
   }
 }
 
 export class RampRequestsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
-  list(
-    query?: Query<"getAll">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["RampRequestListItem"]>> {
-    return this.http
-      .request<Envelope<schemas["RampRequestListItem"][]>>("GET", "/v1/ramp-requests", {
-        query,
-        ...opts,
-      })
-      .then(unwrapPage);
+  list(query?: Query<"getAll">, opts?: CallOptions): Promise<Page<schemas["RampRequestListItem"]>> {
+    return this.api.page("getAll", { query }, opts);
   }
 
-  iterate(
-    query?: Omit<Query<"getAll">, "page">,
-  ): AsyncGenerator<schemas["RampRequestListItem"]> {
-    return iteratePages(
-      (p: PageParams) => this.list({ ...query, page: p.page, size: p.size }),
-      { size: query?.size },
-    );
+  iterate(query?: Omit<Query<"getAll">, "page">): AsyncGenerator<schemas["RampRequestListItem"]> {
+    return iteratePages((p: PageParams) => this.list({ ...query, ...p }), { size: query?.size });
   }
 
   create(
-    body: schemas["CreateRampRequestRequest"],
+    body: Amounts<schemas["CreateRampRequestRequest"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>("POST", "/v1/ramp-requests", {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("create", { body }, opts);
   }
 
   get(id: string, opts?: CallOptions): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>("GET", `/v1/ramp-requests/${id}`, opts)
-      .then(unwrap);
+    return this.api.one("getById_2", { path: { id } }, opts);
   }
 
   /**
@@ -184,12 +170,7 @@ export class RampRequestsResource {
     body?: schemas["UpdateWithOptimisticLockingRequest"],
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>("POST", `/v1/ramp-requests/${id}/approve`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("approveRampRequest", { path: { id }, body }, opts);
   }
 
   reject(
@@ -197,12 +178,7 @@ export class RampRequestsResource {
     body?: schemas["UpdateWithOptimisticLockingRequest"],
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>("POST", `/v1/ramp-requests/${id}/reject`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("rejectRampRequest", { path: { id }, body }, opts);
   }
 
   cancel(
@@ -210,39 +186,24 @@ export class RampRequestsResource {
     body?: schemas["UpdateWithOptimisticLockingRequest"],
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>("POST", `/v1/ramp-requests/${id}/cancel`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("cancelRampRequest", { path: { id }, body }, opts);
   }
 
   setAmount(
     id: string,
-    body: schemas["EditRampAmountRequest"],
+    body: Amounts<schemas["EditRampAmountRequest"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>("PUT", `/v1/ramp-requests/${id}/amount`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("editRampRequestAmount", { path: { id }, body }, opts);
   }
 
+  /** The original name of `setTxHash`; both reach the same operation. */
   initiate(
     id: string,
     body: schemas["UpdateRampRequestTransactionHashRequest"],
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>(
-        "PATCH",
-        `/v1/ramp-requests/${id}/initiate`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+    return this.api.one("updateTxHash", { path: { id }, body }, opts);
   }
 
   setTxHash(
@@ -250,115 +211,70 @@ export class RampRequestsResource {
     body: schemas["UpdateRampRequestTransactionHashRequest"],
     opts?: CallOptions,
   ): Promise<schemas["RampRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["RampRequestDto"]>>(
-        "PATCH",
-        `/v1/ramp-requests/${id}/tx-hash`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+    return this.api.one("updateTxHash_1", { path: { id }, body }, opts);
   }
 
   onRampPairs(opts?: CallOptions): Promise<schemas["OnRampPair"][]> {
-    return this.http
-      .request<Envelope<schemas["OnRampPair"][]>>("GET", "/v1/ramp-requests/on-ramp/pairs", opts)
-      .then((res) => res.result ?? []);
+    return this.api.array("getOnRampPairs", {}, opts);
   }
 
   offRampPairs(opts?: CallOptions): Promise<schemas["OffRampPair"][]> {
-    return this.http
-      .request<Envelope<schemas["OffRampPair"][]>>(
-        "GET",
-        "/v1/ramp-requests/off-ramp/pairs",
-        opts,
-      )
-      .then((res) => res.result ?? []);
+    return this.api.array("getOffRampPairs", {}, opts);
   }
 
   /** CSV export of ramp requests (audit trail). Returns the raw CSV string. */
   export(query?: Query<"exportRampRequests">, opts?: CallOptions): Promise<string> {
-    return this.http.request<string>("GET", "/v1/ramp-requests/export", {
-      query,
-      ...opts,
-      responseType: "text",
-      headers: { Accept: "text/csv", ...opts?.headers },
-    });
+    return this.api.raw("exportRampRequests", { query }, { ...opts, headers: { Accept: "text/csv", ...opts?.headers } });
   }
 }
 
 export class FeesResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   calculate(
-    body: schemas["CalculateFeeRequest"],
+    body: Amounts<schemas["CalculateFeeRequest"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["CalculatedFeeDto"]> {
-    return this.http
-      .request<Envelope<schemas["CalculatedFeeDto"]>>("POST", "/v1/fees/calculate", {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("calculatedFee", { body }, opts);
   }
 
   listCompanyFees(opts?: CallOptions): Promise<schemas["FeeDto"][]> {
-    return this.http
-      .request<Envelope<schemas["FeeDto"][]>>("GET", "/v1/fees", opts)
-      .then((res) => res.result ?? []);
+    return this.api.array("getCompanyFees", {}, opts);
   }
 }
 
 export class ReferenceDataResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   fiatCurrencies(opts?: CallOptions): Promise<schemas["FiatCurrencyDto"][]> {
-    return this.http
-      .request<Envelope<schemas["FiatCurrencyDto"][]>>("GET", "/v1/fiat-currencies", opts)
-      .then((res) => res.result ?? []);
+    return this.api.array("getAll_3", {}, opts);
   }
 
   cryptoCurrencies(opts?: CallOptions): Promise<schemas["CryptoCurrencyDto"][]> {
-    return this.http
-      .request<Envelope<schemas["CryptoCurrencyDto"][]>>("GET", "/v1/crypto-currencies", opts)
-      .then((res) => res.result ?? []);
+    return this.api.array("getAll_5", {}, opts);
   }
 
-  chains(opts?: CallOptions): Promise<schemas["SupportedChainsDto"][]> {
-    return this.http
-      .request<Envelope<schemas["SupportedChainsDto"][]>>("GET", "/v1/chains", opts)
-      .then((res) => res.result ?? []);
+  /** The API answers with one object; the array around it is this SDK's. */
+  async chains(opts?: CallOptions): Promise<schemas["SupportedChainsDto"][]> {
+    return [await this.api.one("getSupportedChains", {}, opts)];
   }
 
   fiatCurrency(id: string, opts?: CallOptions): Promise<schemas["FiatCurrencyDto"]> {
-    return this.http
-      .request<Envelope<schemas["FiatCurrencyDto"]>>("GET", `/v1/fiat-currencies/${id}`, opts)
-      .then(unwrap);
+    return this.api.one("getById_3", { path: { id } }, opts);
   }
 
   cryptoCurrency(id: string, opts?: CallOptions): Promise<schemas["CryptoCurrencyDto"]> {
-    return this.http
-      .request<Envelope<schemas["CryptoCurrencyDto"]>>("GET", `/v1/crypto-currencies/${id}`, opts)
-      .then(unwrap);
+    return this.api.one("getById_4", { path: { id } }, opts);
   }
 
   /** Venly's deposit wallets: where ownership-proof and off-ramp crypto go. */
-  depositWallets(
-    query?: { chain?: string },
-    opts?: CallOptions,
-  ): Promise<schemas["DepositWalletDto"][]> {
-    return this.http
-      .request<Envelope<schemas["DepositWalletDto"][]>>("GET", "/v1/deposit-wallets", {
-        query,
-        ...opts,
-      })
-      .then((res) => res.result ?? []);
+  depositWallets(query?: { chain?: string }, opts?: CallOptions): Promise<schemas["DepositWalletDto"][]> {
+    return this.api.array("getAll_4", { query }, opts);
   }
 
   /** Which bank-account types/countries/currencies whitelisting accepts. */
   bankAccountConfig(opts?: CallOptions): Promise<schemas["BankAccountConfigDto"]> {
-    return this.http
-      .request<Envelope<schemas["BankAccountConfigDto"]>>("GET", "/v1/bank-accounts/config", opts)
-      .then(unwrap);
+    return this.api.one("getAccountTypes", {}, opts);
   }
 }
 
@@ -406,38 +322,22 @@ export type CreateCompanyBankAccountInput = schemas["CreateCompanyBankAccountReq
 };
 
 export class CompanyBankAccountsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /**
    * Whitelisted destinations for OFF_RAMP payouts. Accounts are created
    * PENDING and must reach VERIFIED before a ramp request can target them.
    */
-  list(
-    query?: Query<"getAll_2">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["CompanyBankAccountListItem"]>> {
-    return this.http
-      .request<Envelope<schemas["CompanyBankAccountListItem"][]>>(
-        "GET",
-        "/v1/company-bank-accounts",
-        { query, ...opts },
-      )
-      .then(unwrapPage);
+  list(query?: Query<"getAll_2">, opts?: CallOptions): Promise<Page<schemas["CompanyBankAccountListItem"]>> {
+    return this.api.page("getAll_2", { query }, opts);
   }
 
   create(body: CreateCompanyBankAccountInput, opts?: CallOptions): Promise<CompanyBankAccountDetails> {
-    return this.http
-      .request<Envelope<CompanyBankAccountDetails>>("POST", "/v1/company-bank-accounts", {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("create_2", { body }, opts);
   }
 
   get(id: string, opts?: CallOptions): Promise<CompanyBankAccountDetails> {
-    return this.http
-      .request<Envelope<CompanyBankAccountDetails>>("GET", `/v1/company-bank-accounts/${id}`, opts)
-      .then(unwrap);
+    return this.api.one("getById_1", { path: { id } }, opts);
   }
 
   /** Only the display name is mutable; carries the optimistic-locking version. */
@@ -446,52 +346,28 @@ export class CompanyBankAccountsResource {
     body: schemas["UpdateCompanyBankAccountRequest"],
     opts?: CallOptions,
   ): Promise<CompanyBankAccountDetails> {
-    return this.http
-      .request<Envelope<CompanyBankAccountDetails>>(
-        "PATCH",
-        `/v1/company-bank-accounts/${id}`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+    return this.api.one("update_1", { path: { id }, body }, opts);
   }
 }
 
 export class CompanyWalletsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /**
    * Whitelisted destinations for ON_RAMP crypto. Wallets are created PENDING;
    * ownership is proven out-of-band (a small transfer from the wallet to a
    * Venly deposit wallet) before they reach VERIFIED.
    */
-  list(
-    query?: Query<"getAll_1">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["CompanyWalletListItem"]>> {
-    return this.http
-      .request<Envelope<schemas["CompanyWalletListItem"][]>>("GET", "/v1/company-wallets", {
-        query,
-        ...opts,
-      })
-      .then(unwrapPage);
+  list(query?: Query<"getAll_1">, opts?: CallOptions): Promise<Page<schemas["CompanyWalletListItem"]>> {
+    return this.api.page("getAll_1", { query }, opts);
   }
 
-  create(
-    body: schemas["CreateCompanyWalletRequest"],
-    opts?: CallOptions,
-  ): Promise<schemas["CompanyWalletDto"]> {
-    return this.http
-      .request<Envelope<schemas["CompanyWalletDto"]>>("POST", "/v1/company-wallets", {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+  create(body: schemas["CreateCompanyWalletRequest"], opts?: CallOptions): Promise<schemas["CompanyWalletDto"]> {
+    return this.api.one("create_1", { body }, opts);
   }
 
   get(id: string, opts?: CallOptions): Promise<schemas["CompanyWalletDto"]> {
-    return this.http
-      .request<Envelope<schemas["CompanyWalletDto"]>>("GET", `/v1/company-wallets/${id}`, opts)
-      .then(unwrap);
+    return this.api.one("getById", { path: { id } }, opts);
   }
 
   /** Only the description is mutable; carries the optimistic-locking version. */
@@ -500,11 +376,6 @@ export class CompanyWalletsResource {
     body: schemas["UpdateCompanyWalletRequest"],
     opts?: CallOptions,
   ): Promise<schemas["CompanyWalletDto"]> {
-    return this.http
-      .request<Envelope<schemas["CompanyWalletDto"]>>("PATCH", `/v1/company-wallets/${id}`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+    return this.api.one("update", { path: { id }, body }, opts);
   }
 }

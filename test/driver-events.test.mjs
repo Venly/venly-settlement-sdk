@@ -30,6 +30,7 @@ test("payout ceremony: register, route create, proof completion and both drivers
     accountHolderName: "Acme Corporation B.V.",
     bankName: "Example Bank N.V.",
     railDetails: { iban: "BE71096123456769" },
+    bankAddress: { street1: "Main Street 1", city: "Berlin", region: "BE", postalCode: "10115", country: "DE" },
   });
   const created = eventsOf(f, "payout_bank_account.created");
   assert.equal(created.length, 1, "registration emits payout_bank_account.created");

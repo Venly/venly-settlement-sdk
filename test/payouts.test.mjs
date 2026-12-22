@@ -49,6 +49,7 @@ test("payouts: the full ceremony from bank account to COMPLETED", async () => {
     accountHolderName: "Supplier GmbH",
     railDetails: { iban: "DE89370400440532013999", bic: "DEUTDEDBFRA" },
     bankName: "Supplier Bank AG",
+    bankAddress: { street1: "Main Street 1", city: "Berlin", region: "BE", postalCode: "10115", country: "DE" },
   });
   assert.equal(bankAccount.status, "PENDING", "a fresh beneficiary account is not yet usable");
   assert.equal(bankAccount.details.ibanLast4, "3999", "details are masked, never echoed whole");
@@ -178,6 +179,9 @@ test("payout bank accounts: list, get, and reset restore the seeds", async () =>
     fiatCurrency: "EUR",
     label: "Temp",
     accountHolderName: "Temp",
+    railDetails: { iban: "DE89370400440532013000" },
+    bankName: "Temp Bank",
+    bankAddress: { street1: "Main Street 1", city: "Berlin", region: "BE", postalCode: "10115", country: "DE" },
   });
   assert.equal((await f.payoutBankAccounts.list(ORG_PARTY)).items.length, 3);
   f.mock.reset();
@@ -336,6 +340,7 @@ test("payouts: the embedded beneficiary is the route's OWN bank account, never a
     label: "Meridian settlement",
     accountHolderName: "Meridian Suppliers GmbH",
     railDetails: { iban: "DE02120300000000202051" },
+    bankAddress: { street1: "Main Street 1", city: "Berlin", region: "BE", postalCode: "10115", country: "DE" },
     bankName: "Deutsche Bank AG",
   });
   f.mock.advancePayoutBankAccount(registered.id);

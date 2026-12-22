@@ -830,8 +830,8 @@ test("ledger: a refused seed profile leaves the store exactly as it was", async 
   const f = new VenlyFinanceClient({ environment: "mock" });
   void f;
   const wallets = await t.request("GET", `/accounts/${MAIN}/wallets`);
-  const usdcRow = (wallets.result ?? wallets.items).find((w) => w.asset === "USDC");
-  assert.equal(usdcRow.amount.total, 15521, "the public read path serves the real fixture");
+  const usdcRow = wallets.result.flatMap((w) => w.balances).find((b) => b.asset === "USDC");
+  assert.equal(usdcRow.amount.total, "15521", "the public read path serves the real fixture");
 });
 
 test("ledger: a refused seed profile does not survive a later reset", () => {

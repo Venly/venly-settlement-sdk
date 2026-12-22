@@ -43,9 +43,13 @@ export class TokenManager {
     return this.inflight;
   }
 
-  /** Drop the cached token, forcing a refresh on the next request (used after a 401). */
-  invalidate(): void {
-    this.cached = null;
+  /**
+   * Drop the cached token, forcing a refresh on the next request (used after a
+   * 401). Pass the rejected token so a request that lost the race does not
+   * discard the fresh one another request just fetched.
+   */
+  invalidate(rejected?: string): void {
+    if (rejected === undefined || this.cached?.accessToken === rejected) this.cached = null;
   }
 
   private async fetchToken(): Promise<string> {

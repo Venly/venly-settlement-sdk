@@ -35,6 +35,12 @@ export function mockFetch(route, { tokens } = {}) {
   return fn;
 }
 
+/** Answers a by-ID request with the resource it asked for, the way the API does. */
+export function requested(url, extra = {}) {
+  const id = decodeURIComponent(new URL(String(url)).pathname.split("/").pop());
+  return jsonResponse({ success: true, result: { id, ...extra } });
+}
+
 export function clientOptions(fetchImpl, extra = {}) {
   return {
     clientId: "test-client",

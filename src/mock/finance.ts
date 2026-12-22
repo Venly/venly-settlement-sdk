@@ -4,6 +4,7 @@ import {
   itemEnvelope,
   listEnvelope,
   MockTransport,
+  type RouteEntry,
   type RouteTable,
   type VenlyMock,
 } from "./transport.js";
@@ -18,6 +19,7 @@ import {
   type MockInboundCredit,
   type MockPayoutManagementTwin,
   type MockPayoutRow,
+  type MockPaymentSessionStatus,
   type MockWebhookDelivery,
 } from "./store.js";
 import {
@@ -35,7 +37,7 @@ import {
   type MockIdSource,
 } from "./runtime.js";
 import type { RequestOptions } from "../core/http.js";
-import type { LedgerSnapshot } from "./ledger.js";
+import type { LedgerSnapshot, MockBalanceRow } from "./ledger.js";
 import type { SeedProfile } from "./seed-profiles.js";
 
 /** Options for a mock transport. Every default preserves today's behaviour. */
@@ -194,10 +196,8 @@ export const accounts = [
   },
 ] satisfies schemas["AccountListItemDto"][];
 
-// Contract 1.3.0: `listWallets` returns per-asset balance rows only. The
-// wallet wrapper (id/chain/address/amlStatus) is no longer part of the public
-// read surface (wallet identity is unobtainable while
-// the permit endpoints still key on {walletId}).
+// Balances per asset. The wallet around them (id, chain, address) is added by
+// the store when it answers `GET /accounts/{accountId}/wallets`.
 export const wallet = [
   {
     asset: "USDC",
@@ -215,10 +215,10 @@ export const wallet = [
     // shows this as 8,020.00 and the row stops reconciling with the total.
     amount: { total: 8020.000875, available: 8020.000875, reserved: 0 },
   },
-] satisfies schemas["WalletBalanceDto"][];
+] satisfies MockBalanceRow[];
 
 /** Each seeded account has its own balances – no cross-account leakage. */
-const walletSeeds: Record<string, schemas["WalletBalanceDto"][]> = {
+const walletSeeds: Record<string, MockBalanceRow[]> = {
   [accounts[0].id]: wallet,
   [accounts[1].id]: [
     {
@@ -378,8 +378,8 @@ const paymentExecution = {
 export const paymentRequest = {
   id: "pr3c6a47-6666-4f60-8aa7-000000000001",
   accountId: accounts[0].id,
-  amount: { fiat: 25, crypto: 25 },
-  originalAmount: { fiat: 25, crypto: 25 },
+  amount: { fiat: 25, crypto: "25" },
+  originalAmount: { fiat: 25, crypto: "25" },
   currency: "USD",
   externalId: "auth-67890",
   description: "Card authorization #67890",
@@ -393,7 +393,7 @@ export const paymentRequest = {
 export const paymentRequestSettling = {
   ...paymentRequest,
   status: "SETTLING",
-  settlementAmount: { fiat: 25, crypto: 25 },
+  settlementAmount: { fiat: 25, crypto: "25" },
   executions: [
     paymentExecution,
     {
@@ -429,9 +429,17 @@ export const paymentRequestReversing = {
   updatedAt: "2026-07-20T11:30:00Z",
 } satisfies schemas["PaymentRequestDto"];
 
-/** Contract 1.3.0 idempotent-response wrapper around a mutation fixture. */
-function idempotent<T extends { id?: string }>(resource: T): { createdResourceId?: string; response: T } {
-  return { createdResourceId: resource.id, response: resource };
+/** A payment-request fixture answering for the ID or account in the path. */
+function paymentRequestRoute(fixture: schemas["PaymentRequestDto"]): RouteEntry {
+  return {
+    kind: "handler",
+    handle: ({ params }) =>
+      itemEnvelope({
+        ...fixture,
+        id: params.paymentRequestId ?? fixture.id,
+        accountId: params.accountId ?? fixture.accountId,
+      }),
+  };
 }
 
 /**
@@ -762,7 +770,7 @@ export const payouts = [
     fundingMode: "PULL",
     status: "RETURNED",
     sendTxHash: "0x0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2a1b2c3d4e5f6a7b8c9d",
-    failureReason: "Returned by the receiving bank: account closed",
+    failureReason: "RETURNED_BY_BANK",
     requestedAt: "2026-07-28T10:15:00Z",
   },
 ] satisfies schemas["PayoutDto"][];
@@ -808,6 +816,27 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
       handle: (ctx) => itemEnvelope(store.getIvVerification(ctx)),
     },
 
+    "GET /parties/{partyId}/kyc-status": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.getKycStatus(ctx)),
+    },
+    "GET /parties/{partyId}/partner-onboarding": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.getPartnerOnboarding(ctx)),
+    },
+    "POST /parties/{partyId}/partner-onboarding": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.getPartnerOnboarding(ctx)),
+    },
+    "GET /parties/{partyId}/partner-terms": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.getPartnerTerms(ctx)),
+    },
+    "POST /parties/{partyId}/verification": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.createVerificationLink(ctx)),
+    },
+
     // Accounts
     "GET /accounts": {
       kind: "handler",
@@ -820,7 +849,7 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
     },
     "GET /accounts/{accountId}/party-roles": {
       kind: "handler",
-      handle: (ctx) => listEnvelope(store.listPartyRoles(ctx), ctx.query),
+      handle: (ctx) => itemEnvelope(store.listPartyRoles(ctx)),
     },
     "POST /accounts/{accountId}/party-roles": {
       kind: "handler",
@@ -848,6 +877,10 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
       kind: "handler",
       handle: (ctx) => itemEnvelope(store.getVirtualBankAccount(ctx)),
     },
+    "POST /accounts/{accountId}/virtual-bank-accounts/{virtualBankAccountId}/close": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.closeVirtualBankAccount(ctx)),
+    },
     // Payment sessions + payment requests. These stay static fixtures ("item",
     // not "create"): the request bodies carry `amount` as a plain number while
     // the responses type `amount` as {fiat, crypto} – a body echo would corrupt
@@ -856,20 +889,46 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
      kind: "handler",
      handle: (ctx) => itemEnvelope(store.createPaymentSession(ctx)),
     },
-    // Contract 1.3.0: payment-request mutations return the idempotent wrapper.
-    "POST /accounts/{accountId}/payment-requests": { kind: "item", result: idempotent(paymentRequest) },
-    "POST /payment-requests": { kind: "item", result: idempotent(paymentRequest) },
-    "PATCH /payment-requests/{paymentRequestId}": { kind: "item", result: idempotent(paymentRequest) },
-    "POST /payment-requests/{paymentRequestId}/settlements": {
-      kind: "item",
-      result: idempotent(paymentRequestSettling),
+    "GET /accounts/{accountId}/fiat-to-crypto/payment-sessions": {
+      kind: "handler",
+      handle: (ctx) => listEnvelope(store.listPaymentSessions(ctx), ctx.query),
     },
-    "POST /payment-requests/settlements": { kind: "item", result: idempotent(paymentRequestSettling) },
-    "POST /payment-requests/{paymentRequestId}/reversal": {
-      kind: "item",
-      result: idempotent(paymentRequestReversing),
+    "GET /accounts/{accountId}/fiat-to-crypto/payment-sessions/{sessionId}": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.getPaymentSession(ctx)),
     },
-    "POST /payment-requests/reversals": { kind: "item", result: idempotent(paymentRequestReversing) },
+    "POST /accounts/{accountId}/payment-requests": paymentRequestRoute(paymentRequest),
+    "POST /payment-requests": paymentRequestRoute(paymentRequest),
+    "PATCH /payment-requests": paymentRequestRoute(paymentRequest),
+    "PATCH /payment-requests/{paymentRequestId}": paymentRequestRoute(paymentRequest),
+    "POST /payment-requests/{paymentRequestId}/settlements": paymentRequestRoute(paymentRequestSettling),
+    // A batch: one answer per item, in order.
+    "POST /payment-requests/settlements": {
+      kind: "handler",
+      handle: ({ body }) =>
+        itemEnvelope(
+          (body as schemas["SettlePaymentRequestByReferenceInput"][]).map((item, index) => ({
+            index,
+            idempotencyKey: item.idempotencyKey,
+            paymentRequestReference: item.paymentRequestReference,
+            status: "ACCEPTED",
+            paymentRequest: paymentRequestSettling,
+          })),
+        ),
+    },
+    "POST /payment-requests/{paymentRequestId}/reversal": paymentRequestRoute(paymentRequestReversing),
+    "POST /payment-requests/reversals": paymentRequestRoute(paymentRequestReversing),
+    "POST /payment-requests/{paymentRequestId}/shortfall-resolution": paymentRequestRoute(paymentRequestSettling),
+    "POST /payment-requests/shortfall-resolution": paymentRequestRoute(paymentRequestSettling),
+    // Pay-ins: the record behind every simulated inbound credit.
+    "GET /pay-ins": {
+      kind: "handler",
+      handle: (ctx) => listEnvelope(store.listPayIns(ctx), ctx.query),
+    },
+    "GET /pay-ins/{payInId}": {
+      kind: "handler",
+      handle: (ctx) => itemEnvelope(store.getPayIn(ctx)),
+    },
     // Transfers
     "POST /accounts/{senderAccountId}/transfers/fiat": {
       kind: "handler",
@@ -911,7 +970,7 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
     },
     "POST /webhooks/{webhookId}/ping": {
       kind: "handler",
-      handle: (ctx) => itemEnvelope(store.pingWebhook(ctx)),
+      handle: (ctx) => store.pingWebhook(ctx),
     },
     // Supported assets. The wire shape is a bare array envelope – no
     // pagination – so these answer through itemEnvelope, not listEnvelope.
@@ -936,13 +995,13 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
       kind: "handler",
       handle: (ctx) => itemEnvelope(store.registerPayoutBankAccount(ctx)),
     },
-    "GET /parties/{partyId}/payout-bank-accounts/{id}": {
+    "GET /parties/{partyId}/payout-bank-accounts/{payoutBankAccountId}": {
       kind: "handler",
       handle: (ctx) => itemEnvelope(store.getPayoutBankAccount(ctx)),
     },
     "GET /accounts/{accountId}/payout-routes": {
       kind: "handler",
-      handle: (ctx) => listEnvelope(store.listPayoutRoutes(ctx), ctx.query),
+      handle: (ctx) => itemEnvelope(store.listPayoutRoutes(ctx)),
     },
     "POST /accounts/{accountId}/payout-routes": {
       kind: "handler",
@@ -987,7 +1046,7 @@ export interface VenlyFinanceMock extends VenlyMock {
   /** Walk a payment session to any documented status, so pay-in can complete. */
   advancePaymentSession(
     id: string,
-    to: NonNullable<schemas["PayInSessionDto"]["status"]>,
+    to: MockPaymentSessionStatus,
   ): schemas["PayInSessionDto"];
   /** Mock-only: simulate an inbound bank credit arriving on a VBA (not real API surface). */
   simulateInboundCredit(vbaId: string, amount: number, referenceCode?: string | null): MockInboundCredit;
@@ -1095,7 +1154,7 @@ export interface VenlyFinanceSimulations {
   };
   transfer: { advance(id: string, status?: "COMPLETED" | "FAILED"): void };
   paymentSession: {
-    advance(id: string, to: NonNullable<schemas["PayInSessionDto"]["status"]>): schemas["PayInSessionDto"];
+    advance(id: string, to: MockPaymentSessionStatus): schemas["PayInSessionDto"];
   };
   payout: {
     /**
@@ -1380,7 +1439,7 @@ export class FinanceMockTransport extends MockTransport implements VenlyFinanceM
   }
   advancePaymentSession(
     id: string,
-    to: NonNullable<schemas["PayInSessionDto"]["status"]>,
+    to: MockPaymentSessionStatus,
   ): schemas["PayInSessionDto"] {
     return this.store.advancePaymentSession(id, to);
   }

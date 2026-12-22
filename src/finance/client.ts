@@ -1,6 +1,10 @@
 import type { components, operations } from "../generated/finance.js";
+import { financeOperations, type FinanceOperationId } from "../generated/finance-operations.js";
 import { TokenManager } from "../core/auth.js";
-import { HttpClient, type RequestOptions, type Transport } from "../core/http.js";
+import { exactDecimal, type DecimalInput } from "../core/decimal.js";
+import { VenlyRequestError } from "../core/errors.js";
+import { HttpClient, type RequestOptions, type Transport, type VenlyClientEvent } from "../core/http.js";
+import { Operations, type FinanceCallOptions } from "../core/operations.js";
 import { iteratePages, type Page, type PageParams } from "../core/pagination.js";
 import { FinanceMockTransport, type VenlyFinanceMock } from "../mock/finance.js";
 
@@ -11,55 +15,15 @@ type Query<Op extends keyof operations> = operations[Op]["parameters"] extends {
   ? NonNullable<Q>
   : never;
 
+/** Amount fields accept a decimal string as well as a number. */
+type Amounts<T, K extends keyof T> = Omit<T, K> & { [P in K]: undefined extends T[P] ? DecimalInput | undefined : DecimalInput };
+/** The SDK fills the idempotency key in when the caller leaves it out. */
+type OptionalKey<T extends { idempotencyKey: unknown }> = Omit<T, "idempotencyKey"> & Partial<Pick<T, "idempotencyKey">>;
+
 /** Per-call options accepted by every resource method. */
-export type CallOptions = Pick<RequestOptions, "headers" | "signal" | "idempotencyKey">;
+export type CallOptions = FinanceCallOptions;
 
-interface Envelope<T> {
-  success?: boolean;
-  result?: T;
-  pagination?: schemas["Pagination"];
-}
-
-function unwrap<T>(res: Envelope<T>): T {
-  return res.result as T;
-}
-
-/**
- * Contract 1.3.0 wraps mutation results in an idempotent-response envelope
- * `{ createdResourceId, response }`. The SDK resolves to the resource itself;
- * `createdResourceId` duplicates `response.id`.
- */
-type Idempotent<T> = { createdResourceId?: string; response?: T };
-
-function unwrapIdempotent<T>(res: Envelope<Idempotent<T>>): T {
-  return res.result?.response as T;
-}
-
-function unwrapPage<T>(res: Envelope<T[]>): Page<T> {
-  return {
-    items: Array.isArray(res.result) ? res.result : [],
-    resultPresent: Array.isArray(res.result),
-    pagination: res.pagination,
-  };
-}
-
-/**
- * One idempotency key per request: the body's `idempotencyKey` (the field the
- * API contract requires on money-moving endpoints) and the SDK's
- * `Idempotency-Key` header always carry the same value. Body key wins when
- * both are present; a missing body key is filled from the per-call option or
- * a fresh UUID.
- */
-function alignIdempotency<B extends { idempotencyKey?: string }>(
-  body: B,
-  opts?: CallOptions,
-): { body: B; opts: CallOptions } {
-  const key = body?.idempotencyKey ?? opts?.idempotencyKey ?? crypto.randomUUID();
-  return {
-    body: body?.idempotencyKey === key ? body : { ...body, idempotencyKey: key },
-    opts: { ...opts, idempotencyKey: key },
-  };
-}
+type Api = Operations<FinanceOperationId>;
 
 export type FinanceEnvironment = "production" | "staging" | "qa";
 
@@ -76,6 +40,22 @@ export interface VenlyFinanceCredentialOptions {
   fetch?: typeof fetch;
   /** Total attempts per request including the first. Default 3. */
   maxAttempts?: number;
+  /** Total time per call in ms: token, attempts and backoff together. Default 60000. */
+  timeoutMs?: number;
+  /**
+   * Tenant every call acts for, sent as `x-tenant-id`. Required when the
+   * credential grants more than one tenant; the API answers 403 without it.
+   */
+  tenantId?: string;
+  /**
+   * Bind this client to these accounts. Any operation that is not limited to
+   * one of them throws `VenlyRequestError` before it is sent. This guards your
+   * own code against mixing up customers; the credential still decides what the
+   * API allows.
+   */
+  accountIds?: readonly string[];
+  /** Observe requests, retries and failures, e.g. for logs or metrics. */
+  onEvent?: (event: VenlyClientEvent) => void;
 }
 
 /**
@@ -95,6 +75,10 @@ export interface VenlyFinanceMockOptions {
   tokenUrl?: string;
   fetch?: typeof fetch;
   maxAttempts?: number;
+  timeoutMs?: number;
+  tenantId?: string;
+  accountIds?: readonly string[];
+  onEvent?: (event: VenlyClientEvent) => void;
 }
 
 /** Every environment the client constructor accepts. */
@@ -112,8 +96,7 @@ const FINANCE_URLS: Record<FinanceEnvironment, { base: string; token: string }> 
     token:
       "https://login-staging.venly.io/auth/realms/VenlyFinance/protocol/openid-connect/token",
   },
-  // QA runs the leading contract (the version this SDK is generated from);
-  // production trails it.
+  // QA runs ahead of the published contract this SDK is generated from.
   qa: {
     base: "https://api-qa.venlyfinance.com/v1",
     token: "https://login-qa.venly.io/auth/realms/VenlyFinance/protocol/openid-connect/token",
@@ -122,7 +105,8 @@ const FINANCE_URLS: Record<FinanceEnvironment, { base: string; token: string }> 
 
 /**
  * Client for the Venly Finance API: parties, accounts, wallets, virtual bank
- * accounts, payment sessions, payment requests, transfers and permits.
+ * accounts, pay-ins, payment requests, transfers, pay-outs, permits, webhooks
+ * and your own company's settings.
  *
  * ```ts
  * const venly = new VenlyFinanceClient({
@@ -141,6 +125,7 @@ export class VenlyFinanceClient {
   readonly wallets: WalletsResource;
   readonly virtualBankAccounts: VirtualBankAccountsResource;
   readonly paymentSessions: PaymentSessionsResource;
+  readonly payIns: PayInsResource;
   readonly paymentRequests: PaymentRequestsResource;
   readonly transfers: TransfersResource;
   readonly permits: PermitsResource;
@@ -150,8 +135,12 @@ export class VenlyFinanceClient {
   readonly payoutBankAccounts: PayoutBankAccountsResource;
   readonly supportedAssets: SupportedAssetsResource;
   readonly webhooks: WebhooksResource;
+  readonly company: CompanyResource;
+  readonly apiCredentials: ApiCredentialsResource;
+  readonly billing: BillingResource;
 
   private readonly http: Transport;
+  private readonly bound: boolean;
 
   /**
    * Mock controls (call log, failNext, advanceVerification, advanceTransfer,
@@ -179,266 +168,321 @@ export class VenlyFinanceClient {
         tokenManager,
         fetch: fetchImpl,
         maxAttempts: options.maxAttempts,
+        timeoutMs: options.timeoutMs,
+        onEvent: options.onEvent,
       });
     }
-    this.parties = new PartiesResource(this.http);
-    this.accounts = new AccountsResource(this.http);
-    this.wallets = new WalletsResource(this.http);
-    this.virtualBankAccounts = new VirtualBankAccountsResource(this.http);
-    this.paymentSessions = new PaymentSessionsResource(this.http);
-    this.paymentRequests = new PaymentRequestsResource(this.http);
-    this.transfers = new TransfersResource(this.http);
-    this.permits = new PermitsResource(this.http);
-    this.allowances = new AllowancesResource(this.http);
-    this.payouts = new PayoutsResource(this.http);
-    this.payoutRoutes = new PayoutRoutesResource(this.http);
-    this.payoutBankAccounts = new PayoutBankAccountsResource(this.http);
-    this.supportedAssets = new SupportedAssetsResource(this.http);
-    this.webhooks = new WebhooksResource(this.http);
+    this.bound = options.accountIds !== undefined;
+    const api: Api = new Operations(this.http, financeOperations, {
+      tenantId: options.tenantId,
+      accountIds: options.accountIds,
+    });
+    this.parties = new PartiesResource(api);
+    this.accounts = new AccountsResource(api);
+    this.wallets = new WalletsResource(api);
+    this.virtualBankAccounts = new VirtualBankAccountsResource(api);
+    this.paymentSessions = new PaymentSessionsResource(api);
+    this.payIns = new PayInsResource(api);
+    this.paymentRequests = new PaymentRequestsResource(api);
+    this.transfers = new TransfersResource(api);
+    this.permits = new PermitsResource(api);
+    this.allowances = new AllowancesResource(api);
+    this.payouts = new PayoutsResource(api);
+    this.payoutRoutes = new PayoutRoutesResource(api);
+    this.payoutBankAccounts = new PayoutBankAccountsResource(api);
+    this.supportedAssets = new SupportedAssetsResource(api);
+    this.webhooks = new WebhooksResource(api);
+    this.company = new CompanyResource(api);
+    this.apiCredentials = new ApiCredentialsResource(api);
+    this.billing = new BillingResource(api);
   }
 
   /**
-   * Escape hatch for endpoints without a named wrapper. Auth, retries and
-   * idempotency keys are still applied.
+   * Escape hatch for endpoints without a named wrapper. Auth, deadline and
+   * errors still apply; the result is the raw envelope, unchecked. A POST or
+   * PATCH is only retried after an ambiguous failure when its body carries an
+   * `idempotencyKey`. Not available on a client bound to `accountIds`.
    */
   request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
+    if (this.bound) {
+      return Promise.reject(
+        new VenlyRequestError("account-out-of-scope", "client.request() cannot be limited to the bound accounts."),
+      );
+    }
     return this.http.request<T>(method, path, options);
   }
 }
 
 export class PartiesResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
-  list(query?: Query<"listParties">, opts?: CallOptions): Promise<Page<schemas["PartyDto"]>> {
-    return this.http
-      .request<Envelope<schemas["PartyDto"][]>>("GET", "/parties", { query, ...opts })
-      .then(unwrapPage);
+  list(query?: Query<"listParties">, opts?: CallOptions): Promise<Page<schemas["PartyListItem"]>> {
+    return this.api.page("listParties", { query }, opts);
   }
 
-  iterate(query?: Omit<Query<"listParties">, "page">): AsyncGenerator<schemas["PartyDto"]> {
-    return iteratePages(
-      (p: PageParams) => this.list({ ...query, page: p.page, size: p.size }),
-      { size: query?.size },
-    );
+  iterate(query?: Omit<Query<"listParties">, "page">): AsyncGenerator<schemas["PartyListItem"]> {
+    return iteratePages((p: PageParams) => this.list({ ...query, ...p }), { size: query?.size });
   }
 
-  create(body: schemas["CreatePartyRequest"], opts?: CallOptions): Promise<schemas["PartyDto"]> {
-    return this.http
-      .request<Envelope<schemas["PartyDto"]>>("POST", "/parties", { body, ...opts })
-      .then(unwrap);
+  create(body: schemas["CreatePartyRequest"], opts?: CallOptions): Promise<schemas["Party"]> {
+    return this.api.one("createParty", { body }, opts);
   }
 
-  get(partyId: string, opts?: CallOptions): Promise<schemas["PartyDto"]> {
-    return this.http
-      .request<Envelope<schemas["PartyDto"]>>("GET", `/parties/${partyId}`, opts)
-      .then(unwrap);
+  get(partyId: string, opts?: CallOptions): Promise<schemas["Party"]> {
+    return this.api.one("getParty", { path: { partyId } }, opts);
   }
 
-  update(
-    partyId: string,
-    body: schemas["UpdatePartyRequest"],
-    opts?: CallOptions,
-  ): Promise<schemas["PartyDto"]> {
-    return this.http
-      .request<Envelope<schemas["PartyDto"]>>("PATCH", `/parties/${partyId}`, { body, ...opts })
-      .then(unwrap);
+  update(partyId: string, body: schemas["UpdatePartyRequest"], opts?: CallOptions): Promise<schemas["Party"]> {
+    return this.api.one("updateParty", { path: { partyId }, body }, opts);
   }
 
   delete(partyId: string, opts?: CallOptions): Promise<void> {
-    return this.http.request<void>("DELETE", `/parties/${partyId}`, opts);
+    return this.api.raw("deleteParty", { path: { partyId } }, opts);
+  }
+
+  /** A hosted link the end customer opens to verify their identity. */
+  createVerificationLink(partyId: string, opts?: CallOptions): Promise<schemas["PartyVerificationLink"]> {
+    return this.api.one("createPartyVerificationLink", { path: { partyId } }, opts);
   }
 
   /**
-   * `GET /parties/{partyId}/iv-verification` (operation
-   * `getPartyIvVerification`): the party's identity-verification state -
-   * `NOT_LINKED · SUBMITTED · FORWARDED · ACCEPTED · COMPLETED · FAILED`,
-   * with the case reference and link time. A party with no linked case reads
-   * `NOT_LINKED` rather than 404: the contract models identity verification
-   * as a state every party has, not a resource some parties lack.
+   * The party's identity-verification state. A party with no linked case reads
+   * `NOT_LINKED` rather than 404: the contract models identity verification as
+   * a state every party has, not a resource some parties lack.
    */
-  ivVerification(
-    partyId: string,
-    opts?: CallOptions,
-  ): Promise<schemas["PartyIvVerificationDto"]> {
-    return this.http
-      .request<Envelope<schemas["PartyIvVerificationDto"]>>(
-        "GET",
-        `/parties/${partyId}/iv-verification`,
-        opts,
-      )
-      .then(unwrap);
+  ivVerification(partyId: string, opts?: CallOptions): Promise<schemas["PartyIvVerification"]> {
+    return this.api.one("getPartyIvVerification", { path: { partyId } }, opts);
+  }
+
+  /** Where the verification stands right now, and what the end customer still has to do. */
+  kycStatus(partyId: string, opts?: CallOptions): Promise<schemas["PartyKycStatus"]> {
+    return this.api.one("getPartyKycStatus", { path: { partyId } }, opts);
+  }
+
+  /** A fresh, short-lived link to finish a verification that is waiting on the end customer. */
+  createKycCompletionLink(partyId: string, opts?: CallOptions): Promise<schemas["PartyKycCompletionLink"]> {
+    return this.api.one("createPartyKycCompletionLink", { path: { partyId } }, opts);
+  }
+
+  partnerOnboarding(partyId: string, opts?: CallOptions): Promise<schemas["PartyPartnerOnboarding"]> {
+    return this.api.one("getPartyPartnerOnboarding", { path: { partyId } }, opts);
+  }
+
+  /** Start onboarding a verified party to the banking partner ahead of the first bank account. */
+  requestPartnerOnboarding(partyId: string, opts?: CallOptions): Promise<schemas["PartyPartnerOnboarding"]> {
+    return this.api.one("requestPartyPartnerOnboarding", { path: { partyId } }, opts);
+  }
+
+  /**
+   * Whether the end customer accepted the partner's terms. A verified party
+   * without that consent cannot receive a pay-out.
+   */
+  partnerTerms(partyId: string, opts?: CallOptions): Promise<schemas["PartyPartnerTerms"]> {
+    return this.api.one("getPartyPartnerTerms", { path: { partyId } }, opts);
+  }
+
+  /** The consent page to hand to the end customer. Treat the URL as a credential. */
+  createPartnerTermsLink(partyId: string, opts?: CallOptions): Promise<schemas["PartyPartnerTermsLink"]> {
+    return this.api.one("createPartyPartnerTermsLink", { path: { partyId } }, opts);
   }
 }
 
 export class AccountsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
-  list(query?: Query<"listAccounts">, opts?: CallOptions): Promise<Page<schemas["AccountListItemDto"]>> {
-    return this.http
-      .request<Envelope<schemas["AccountListItemDto"][]>>("GET", "/accounts", { query, ...opts })
-      .then(unwrapPage);
+  list(query?: Query<"listAccounts">, opts?: CallOptions): Promise<Page<schemas["Account"]>> {
+    return this.api.page("listAccounts", { query }, opts);
   }
 
-  iterate(query?: Omit<Query<"listAccounts">, "page">): AsyncGenerator<schemas["AccountListItemDto"]> {
-    return iteratePages(
-      (p: PageParams) => this.list({ ...query, page: p.page, size: p.size }),
-      { size: query?.size },
-    );
+  iterate(query?: Omit<Query<"listAccounts">, "page">): AsyncGenerator<schemas["Account"]> {
+    return iteratePages((p: PageParams) => this.list({ ...query, ...p }), { size: query?.size });
   }
 
-  create(body: schemas["CreateAccountRequest"], opts?: CallOptions): Promise<schemas["AccountListItemDto"]> {
-    return this.http
-      .request<Envelope<schemas["AccountListItemDto"]>>("POST", "/accounts", { body, ...opts })
-      .then(unwrap);
+  create(body: schemas["CreateAccountRequest"], opts?: CallOptions): Promise<schemas["CreatedAccount"]> {
+    return this.api.one("createAccount", { body }, opts);
   }
 
-  get(accountId: string, opts?: CallOptions): Promise<schemas["AccountListItemDto"]> {
-    return this.http
-      .request<Envelope<schemas["AccountListItemDto"]>>("GET", `/accounts/${accountId}`, opts)
-      .then(unwrap);
+  get(accountId: string, opts?: CallOptions): Promise<schemas["Account"]> {
+    return this.api.one("getAccount", { path: { accountId } }, opts);
   }
 
-  listPartyRoles(
-    accountId: string,
-    query?: Query<"listPartyRoles">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["PartyRoleDto"]>> {
-    return this.http
-      .request<Envelope<schemas["PartyRoleDto"][]>>("GET", `/accounts/${accountId}/party-roles`, {
-        query,
-        ...opts,
-      })
-      .then(unwrapPage);
+  /** Every role on the account. The API does not paginate this list. */
+  listPartyRoles(accountId: string, query?: PageParams, opts?: CallOptions): Promise<Page<schemas["PartyRole"]>> {
+    return this.api.page("listPartyRoles", { path: { accountId }, query }, opts);
   }
 
   addPartyRole(
     accountId: string,
     body: schemas["AddPartyRoleRequest"],
     opts?: CallOptions,
-  ): Promise<schemas["PartyRoleDto"]> {
-    return this.http
-      .request<Envelope<schemas["PartyRoleDto"]>>("POST", `/accounts/${accountId}/party-roles`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+  ): Promise<schemas["PartyRole"]> {
+    return this.api.one("addPartyRole", { path: { accountId }, body }, opts);
   }
 
   removePartyRole(accountId: string, partyId: string, opts?: CallOptions): Promise<void> {
-    return this.http.request<void>(
-      "DELETE",
-      `/accounts/${accountId}/party-roles/${partyId}`,
-      opts,
-    );
+    return this.api.raw("removePartyRole", { path: { accountId, partyId } }, opts);
   }
+}
+
+/** One asset held in one of an account's wallets. */
+export interface WalletBalance {
+  /** Asset symbol, e.g. `USDC`. */
+  asset?: string;
+  contractAddress?: string;
+  /** Rounded to a JavaScript number, for display. Use `exact` for arithmetic. */
+  amount?: { total?: number; available?: number; reserved?: number };
+  /** The same balances as exact decimal strings. */
+  exact?: { total?: string; available?: string; reserved?: string };
+  /** The wallet that holds it. `permits` and `allowances` take this ID. */
+  walletId?: string;
+  chain?: schemas["Wallet"]["chain"];
+  walletType?: schemas["Wallet"]["type"];
+  address?: string;
 }
 
 export class WalletsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
-  list(
-    accountId: string,
-    query?: Query<"listWallets">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["WalletBalanceDto"]>> {
-    return this.http
-      .request<Envelope<schemas["WalletBalanceDto"][]>>("GET", `/accounts/${accountId}/wallets`, {
-        query,
-        ...opts,
-      })
-      .then(unwrapPage);
+  /** The account's balances, one row per wallet and asset. */
+  async list(accountId: string, query?: Query<"listWallets">, opts?: CallOptions): Promise<Page<WalletBalance>> {
+    const page = await this.listWallets(accountId, query, opts);
+    return { ...page, items: page.items.flatMap(balanceRows) };
   }
 
+  /** The account's wallets as the API returns them, including ones that hold nothing yet. */
+  listWallets(accountId: string, query?: Query<"listWallets">, opts?: CallOptions): Promise<Page<schemas["Wallet"]>> {
+    return this.api.page("listWallets", { path: { accountId }, query }, opts);
+  }
+}
+
+const BALANCES = ["total", "available", "reserved"] as const;
+
+function balanceRows(wallet: schemas["Wallet"]): WalletBalance[] {
+  return (wallet.balances ?? []).map(({ asset, contractAddress, amount = {} }) => {
+    const exact = Object.fromEntries(
+      BALANCES.flatMap((field) => {
+        const value = exactDecimal(amount, field);
+        return value === undefined ? [] : [[field, value]];
+      }),
+    ) as NonNullable<WalletBalance["exact"]>;
+    return {
+      asset,
+      contractAddress,
+      amount: Object.fromEntries(Object.entries(exact).map(([field, value]) => [field, Number(value)])),
+      exact,
+      walletId: wallet.id,
+      chain: wallet.chain,
+      walletType: wallet.type,
+      address: wallet.address,
+    };
+  });
 }
 
 export class VirtualBankAccountsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   list(
     accountId: string,
     query?: Query<"listVirtualBankAccounts">,
     opts?: CallOptions,
-  ): Promise<Page<schemas["VirtualBankAccountResponse"]>> {
-    return this.http
-      .request<Envelope<schemas["VirtualBankAccountResponse"][]>>(
-        "GET",
-        `/accounts/${accountId}/virtual-bank-accounts`,
-        { query, ...opts },
-      )
-      .then(unwrapPage);
+  ): Promise<Page<schemas["VirtualBankAccount"]>> {
+    return this.api.page("listVirtualBankAccounts", { path: { accountId }, query }, opts);
   }
 
   create(
     accountId: string,
-    body: schemas["CreateVirtualBankAccountRequest"],
+    body: OptionalKey<schemas["CreateVirtualBankAccountRequest"]>,
     opts?: CallOptions,
-  ): Promise<schemas["VirtualBankAccountResponse"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["VirtualBankAccountResponse"]>>>(
-        "POST",
-        `/accounts/${accountId}/virtual-bank-accounts`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrapIdempotent);
+  ): Promise<schemas["VirtualBankAccount"]> {
+    return this.api.one("createVirtualBankAccount", { path: { accountId }, body }, opts);
   }
 
-  get(
+  get(accountId: string, virtualBankAccountId: string, opts?: CallOptions): Promise<schemas["VirtualBankAccount"]> {
+    return this.api.one("getVirtualBankAccount", { path: { accountId, virtualBankAccountId } }, opts);
+  }
+
+  /**
+   * Stop using these bank details. Read `providerClosureStatus` on the result:
+   * only `SUCCEEDED` means the bank will turn deposits away.
+   */
+  close(accountId: string, virtualBankAccountId: string, opts?: CallOptions): Promise<schemas["VirtualBankAccount"]> {
+    return this.api.one("closeVirtualBankAccount", { path: { accountId, virtualBankAccountId } }, opts);
+  }
+
+  /** The message a self-custody wallet signs before a virtual bank account can settle into it. */
+  prepareOwnershipProof(
     accountId: string,
-    virtualBankAccountId: string,
+    body: schemas["PrepareOwnershipProofRequest"],
     opts?: CallOptions,
-  ): Promise<schemas["VirtualBankAccountResponse"]> {
-    return this.http
-      .request<Envelope<schemas["VirtualBankAccountResponse"]>>(
-        "GET",
-        `/accounts/${accountId}/virtual-bank-accounts/${virtualBankAccountId}`,
-        opts,
-      )
-      .then(unwrap);
+  ): Promise<schemas["PrepareOwnershipProofResponse"]> {
+    return this.api.one("prepareVirtualBankAccountOwnershipProof", { path: { accountId }, body }, opts);
   }
 }
 
+/**
+ * Hosted fiat-to-crypto payment pages. A session only starts a payment and ends
+ * at `PAYMENT_RECEIVED`; the money itself is a pay-in, see `payIns`.
+ */
 export class PaymentSessionsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /**
-   * Create a hosted fiat-to-crypto pay-in session. Redirect the payer to the
-   * returned `paymentUrl`; the API requires `callbackUrl` and a UUID
-   * `idempotencyKey` in the body.
+   * Create a session and redirect the payer to the returned `paymentUrl`. The
+   * API requires `callbackUrl` and a UUID `idempotencyKey` in the body.
    */
   create(
     accountId: string,
-    body: schemas["CreatePayInSessionInput"],
+    body: OptionalKey<schemas["CreatePayInSessionRequest"]>,
     opts?: CallOptions,
-  ): Promise<schemas["PayInSessionDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<schemas["PayInSessionDto"]>>(
-        "POST",
-        `/accounts/${accountId}/fiat-to-crypto/payment-sessions`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrap);
+  ): Promise<schemas["PaymentSession"]> {
+    return this.api.one("createPayInSession", { path: { accountId }, body }, opts);
+  }
+
+  list(accountId: string, query?: Query<"listPayInSessions">, opts?: CallOptions): Promise<Page<schemas["PaymentSession"]>> {
+    return this.api.page("listPayInSessions", { path: { accountId }, query }, opts);
+  }
+
+  get(accountId: string, sessionId: string, opts?: CallOptions): Promise<schemas["PaymentSession"]> {
+    return this.api.one("getPayInSession", { path: { accountId, sessionId } }, opts);
   }
 }
 
+/**
+ * Fiat credits and the crypto they became. Reconcile against
+ * `netCryptoAmount`. A settled pay-in says money arrived, not which invoice it
+ * pays: match on your own reference before closing anything.
+ */
+export class PayInsResource {
+  constructor(private readonly api: Api) {}
+
+  list(query?: Query<"listPayIns">, opts?: CallOptions): Promise<Page<schemas["PayIn"]>> {
+    return this.api.page("listPayIns", { query }, opts);
+  }
+
+  iterate(query?: Omit<Query<"listPayIns">, "page">): AsyncGenerator<schemas["PayIn"]> {
+    return iteratePages((p: PageParams) => this.list({ ...query, ...p }), { size: query?.size });
+  }
+
+  get(payInId: string, opts?: CallOptions): Promise<schemas["PayIn"]> {
+    return this.api.one("getPayIn", { path: { payInId } }, opts);
+  }
+}
+
+/**
+ * Card-programme authorisations: reserve, settle, reverse. These operations are
+ * not part of the published customer reference; they need a card-programme
+ * entitlement.
+ */
 export class PaymentRequestsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /** Create a payment request scoped to an account. */
   create(
     accountId: string,
-    body: schemas["CreatePaymentRequestInput"],
+    body: Amounts<OptionalKey<schemas["CreatePaymentRequestInput"]>, "amount">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "POST",
-        `/accounts/${accountId}/payment-requests`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrapIdempotent);
+    return this.api.one("createPaymentRequest", { path: { accountId }, body }, opts);
   }
 
   /** Create a payment request addressed by the card provider's own reference. */
@@ -446,29 +490,24 @@ export class PaymentRequestsResource {
     body: schemas["CardProviderPaymentRequestInput"],
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "POST", "/payment-requests", {
-        body,
-        ...opts,
-      })
-      .then(unwrapIdempotent);
+    return this.api.one("createPaymentRequestByCardProvider", { body }, opts);
   }
 
   /** Adjust the reserved amount of a payment request before settlement. */
   update(
     paymentRequestId: string,
-    body: schemas["UpdatePaymentRequestInput"],
+    body: Amounts<OptionalKey<schemas["UpdatePaymentRequestInput"]>, "amount" | "adjustAmountBy">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "PATCH",
-        `/payment-requests/${paymentRequestId}`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrapIdempotent);
+    return this.api.one("updatePaymentRequest", { path: { paymentRequestId }, body }, opts);
+  }
+
+  /** Adjust the reserved amount, addressed by card-provider reference. */
+  updateByReference(
+    body: Amounts<OptionalKey<schemas["UpdatePaymentRequestByReferenceInput"]>, "amount" | "adjustAmountBy">,
+    opts?: CallOptions,
+  ): Promise<schemas["PaymentRequestDto"]> {
+    return this.api.one("updatePaymentRequestByReference", { body }, opts);
   }
 
   /**
@@ -478,125 +517,102 @@ export class PaymentRequestsResource {
    */
   settle(
     paymentRequestId: string,
-    body: schemas["SettlePaymentRequestInput"],
+    body: Amounts<OptionalKey<schemas["SettlePaymentRequestInput"]>, "amount">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "POST",
-        `/payment-requests/${paymentRequestId}/settlements`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrapIdempotent);
+    return this.api.one("settlePaymentRequest", { path: { paymentRequestId }, body }, opts);
   }
 
-  /** Settle a payment request addressed by card-provider reference + externalId. */
-  settleByReference(
-    body: schemas["SettlePaymentRequestByReferenceInput"],
+  /** Settle one payment request addressed by card-provider reference. */
+  async settleByReference(
+    body: Amounts<OptionalKey<schemas["SettlePaymentRequestByReferenceInput"]>, "amount">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "POST", "/payment-requests/settlements", {
-        body: aligned.body,
-        ...aligned.opts,
-      })
-      .then(unwrapIdempotent);
+    const idempotencyKey = body.idempotencyKey ?? opts?.idempotencyKey ?? crypto.randomUUID();
+    const [item] = await this.settleBatchByReference([{ ...body, idempotencyKey }], { ...opts, idempotencyKey });
+    return item.paymentRequest as schemas["PaymentRequestDto"];
+  }
+
+  /**
+   * Settle several payment requests in one all-or-nothing call. Give every item
+   * its own `idempotencyKey`.
+   */
+  async settleBatchByReference(
+    items: Amounts<schemas["SettlePaymentRequestByReferenceInput"], "amount">[],
+    opts?: CallOptions,
+  ): Promise<schemas["BatchSettlementItemResult"][]> {
+    return this.api.batch("settlePaymentRequestsByReference", { body: items }, "paymentRequest", opts);
   }
 
   /** Reverse (void/refund) a payment request; reserved funds return to the account wallet. */
   reverse(
     paymentRequestId: string,
-    body: schemas["ReversePaymentRequestInput"],
+    body: OptionalKey<schemas["ReversePaymentRequestInput"]>,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "POST",
-        `/payment-requests/${paymentRequestId}/reversal`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrapIdempotent);
+    return this.api.one("reversePaymentRequest", { path: { paymentRequestId }, body }, opts);
   }
 
   /** Reverse a payment request addressed by card-provider reference + externalId. */
   reverseByReference(
-    body: schemas["ReversePaymentRequestByReferenceInput"],
+    body: OptionalKey<schemas["ReversePaymentRequestByReferenceInput"]>,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PaymentRequestDto"]>>>(
-        "POST", "/payment-requests/reversals", {
-        body: aligned.body,
-        ...aligned.opts,
-      })
-      .then(unwrapIdempotent);
+    return this.api.one("reversePaymentRequestByReference", { body }, opts);
+  }
+
+  /** Decide what happens to a payment request that settled for less than it should have. */
+  resolveShortfall(
+    paymentRequestId: string,
+    body: OptionalKey<schemas["ShortfallResolutionInput"]>,
+    opts?: CallOptions,
+  ): Promise<schemas["PaymentRequestDto"]> {
+    return this.api.one("resolveShortfall", { path: { paymentRequestId }, body }, opts);
+  }
+
+  /** The same decision, addressed by card-provider reference. */
+  resolveShortfallByReference(
+    body: OptionalKey<schemas["ShortfallResolutionByReferenceInput"]>,
+    opts?: CallOptions,
+  ): Promise<schemas["PaymentRequestDto"]> {
+    return this.api.one("resolveShortfallByReference", { body }, opts);
   }
 }
 
 export class TransfersResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   createFiat(
     senderAccountId: string,
-    body: schemas["CreateFiatTransferInput"],
+    body: Amounts<OptionalKey<schemas["CreateFiatTransferInput"]>, "amount">,
     opts?: CallOptions,
-  ): Promise<schemas["TransferRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<schemas["TransferRequestDto"]>>(
-        "POST",
-        `/accounts/${senderAccountId}/transfers/fiat`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrap);
+  ): Promise<schemas["Transfer"]> {
+    return this.api.one("createFiatTransfer", { path: { senderAccountId }, body }, opts);
   }
 
   createCrypto(
     senderAccountId: string,
-    body: schemas["CreateCryptoTransferInput"],
+    body: Amounts<OptionalKey<schemas["CreateCryptoTransferInput"]>, "amount">,
     opts?: CallOptions,
-  ): Promise<schemas["TransferRequestDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<schemas["TransferRequestDto"]>>(
-        "POST",
-        `/accounts/${senderAccountId}/transfers/crypto`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrap);
+  ): Promise<schemas["Transfer"]> {
+    return this.api.one("createCryptoTransfer", { path: { senderAccountId }, body }, opts);
   }
 
-  list(
-    accountId: string,
-    query?: Query<"listTransfers">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["TransferRequestDto"]>> {
-    return this.http
-      .request<Envelope<schemas["TransferRequestDto"][]>>("GET", `/accounts/${accountId}/transfers`, {
-        query,
-        ...opts,
-      })
-      .then(unwrapPage);
+  list(accountId: string, query?: Query<"listTransfers">, opts?: CallOptions): Promise<Page<schemas["Transfer"]>> {
+    return this.api.page("listTransfers", { path: { accountId }, query }, opts);
   }
 
-  get(accountId: string, transferId: string, opts?: CallOptions): Promise<schemas["TransferRequestDto"]> {
-    return this.http
-      .request<Envelope<schemas["TransferRequestDto"]>>(
-        "GET",
-        `/accounts/${accountId}/transfers/${transferId}`,
-        opts,
-      )
-      .then(unwrap);
+  iterate(accountId: string, query?: Omit<Query<"listTransfers">, "page">): AsyncGenerator<schemas["Transfer"]> {
+    return iteratePages((p: PageParams) => this.list(accountId, { ...query, ...p }), { size: query?.size });
+  }
+
+  get(accountId: string, transferId: string, opts?: CallOptions): Promise<schemas["Transfer"]> {
+    return this.api.one("getTransfer", { path: { accountId, transferId } }, opts);
   }
 }
 
 export class PermitsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /** Retrieve the unsigned EIP-712 permit messages for a wallet. */
   getMessages(
@@ -604,14 +620,8 @@ export class PermitsResource {
     walletId: string,
     query?: Query<"getPermitMessages">,
     opts?: CallOptions,
-  ): Promise<schemas["PermitMessageDto"][]> {
-    return this.http
-      .request<Envelope<schemas["PermitMessageDto"][]>>(
-        "GET",
-        `/accounts/${accountId}/wallets/${walletId}/permits`,
-        { query, ...opts },
-      )
-      .then((res) => res.result ?? []);
+  ): Promise<schemas["PermitMessage"][]> {
+    return this.api.array("getPermitMessages", { path: { accountId, walletId }, query }, opts);
   }
 
   /** Submit signed permit messages. */
@@ -620,33 +630,26 @@ export class PermitsResource {
     walletId: string,
     body: schemas["SubmitPermitRequest"],
     opts?: CallOptions,
-  ): Promise<schemas["PermitResultDto"]> {
-    return this.http
-      .request<Envelope<schemas["PermitResultDto"]>>(
-        "POST",
-        `/accounts/${accountId}/wallets/${walletId}/permits`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+  ): Promise<schemas["PermitResult"]> {
+    return this.api.one("submitPermit", { path: { accountId, walletId }, body }, opts);
   }
 }
 
 export class AllowancesResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   list(
     accountId: string,
     walletId: string,
     query?: Query<"getWalletAllowances">,
     opts?: CallOptions,
-  ): Promise<schemas["AllowanceInfo"][]> {
-    return this.http
-      .request<Envelope<schemas["AllowanceInfo"][]>>(
-        "GET",
-        `/accounts/${accountId}/wallets/${walletId}/allowances`,
-        { query, ...opts },
-      )
-      .then((res) => res.result ?? []);
+  ): Promise<schemas["Allowance"][]> {
+    return this.api.array("getWalletAllowances", { path: { accountId, walletId }, query }, opts);
+  }
+
+  /** Re-read the allowances on chain, e.g. after the owner approved one directly. */
+  verify(accountId: string, walletId: string, opts?: CallOptions): Promise<schemas["AllowanceVerificationResult"]> {
+    return this.api.one("verifyWalletAllowances", { path: { accountId, walletId } }, opts);
   }
 }
 
@@ -656,112 +659,105 @@ export class AllowancesResource {
  * a bank account is registered on the PARTY (`payoutBankAccounts`), a payout
  * ROUTE binds it to an ACCOUNT and a deposit asset (`payoutRoutes`, activated
  * via wallet-ownership proof), and each payout then references the route.
+ *
+ * A resolved `request()` is not a paid beneficiary: read the status with
+ * `payoutState()`, and expect `COMPLETED` to become `RETURNED`, days later.
  */
 export class PayoutsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
-  list(
-    accountId: string,
-    query?: Query<"listPayouts">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["PayoutDto"]>> {
-    return this.http
-      .request<Envelope<schemas["PayoutDto"][]>>("GET", `/accounts/${accountId}/payouts`, {
-        query,
-        ...opts,
-      })
-      .then(unwrapPage);
+  /** Rows carry the route summary. The beneficiary is on `get()` only. */
+  list(accountId: string, query?: Query<"listPayouts">, opts?: CallOptions): Promise<Page<PayoutListItem>> {
+    return this.api.page("listPayouts", { path: { accountId }, query }, opts);
   }
 
-  get(accountId: string, payoutId: string, opts?: CallOptions): Promise<schemas["PayoutDto"]> {
-    return this.http
-      .request<Envelope<schemas["PayoutDto"]>>(
-        "GET",
-        `/accounts/${accountId}/payouts/${payoutId}`,
-        opts,
-      )
-      .then(unwrap);
+  iterate(accountId: string, query?: Omit<Query<"listPayouts">, "page">): AsyncGenerator<PayoutListItem> {
+    return iteratePages((p: PageParams) => this.list(accountId, { ...query, ...p }), { size: query?.size });
   }
 
+  get(accountId: string, payoutId: string, opts?: CallOptions): Promise<schemas["Payout"]> {
+    return this.api.one("getPayout", { path: { accountId, payoutId } }, opts);
+  }
+
+  /**
+   * Request a payout. Mint `idempotencyKey` once per payment you owe and store
+   * it before calling: on a `VenlyError` whose `outcome` is `unknown`, call
+   * again with the same body and key and the API returns the original payout.
+   */
   request(
     accountId: string,
-    body: schemas["CreatePayoutRequest"],
+    body: Amounts<OptionalKey<schemas["CreatePayoutRequest"]>, "cryptoAmount">,
     opts?: CallOptions,
-  ): Promise<schemas["PayoutDto"]> {
-    const aligned = alignIdempotency(body, opts);
-    return this.http
-      .request<Envelope<Idempotent<schemas["PayoutDto"]>>>(
-        "POST",
-        `/accounts/${accountId}/payouts`,
-        { body: aligned.body, ...aligned.opts },
-      )
-      .then(unwrapIdempotent);
+  ): Promise<schemas["Payout"]> {
+    return this.api.one("requestPayout", { path: { accountId }, body }, opts);
   }
 }
 
-export class PayoutRoutesResource {
-  constructor(private readonly http: Transport) {}
+type PayoutListItem = schemas["PayoutSummary"];
 
-  list(
-    accountId: string,
-    query?: Query<"listRoutes">,
-    opts?: CallOptions,
-  ): Promise<schemas["PayoutRouteDto"][]> {
-    return this.http
-      .request<Envelope<schemas["PayoutRouteDto"][]>>(
-        "GET",
-        `/accounts/${accountId}/payout-routes`,
-        { query, ...opts },
-      )
-      .then((res) => res.result ?? []);
+export class PayoutRoutesResource {
+  constructor(private readonly api: Api) {}
+
+  list(accountId: string, query?: Query<"listPayoutRoutes">, opts?: CallOptions): Promise<schemas["PayoutRoute"][]> {
+    return this.api.array("listPayoutRoutes", { path: { accountId }, query }, opts);
   }
 
   create(
     accountId: string,
     body: schemas["CreatePayoutRouteRequest"],
     opts?: CallOptions,
-  ): Promise<schemas["PayoutRouteDto"]> {
-    return this.http
-      .request<Envelope<schemas["PayoutRouteDto"]>>(
-        "POST",
-        `/accounts/${accountId}/payout-routes`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+  ): Promise<schemas["PayoutRoute"]> {
+    return this.api.one("createPayoutRoute", { path: { accountId }, body }, opts);
   }
 
   /**
-   * Returns the message the route's funding wallet must sign. Takes no body:
-   * the server derives the wallet and chain from the route itself.
+   * Returns the message the route's funding wallet must sign, byte for byte.
+   * Takes no body: the server derives the wallet and chain from the route.
    */
-  prepareOwnershipProof(
-    accountId: string,
-    routeId: string,
-    opts?: CallOptions,
-  ): Promise<schemas["PayoutOwnershipProofDto"]> {
-    return this.http
-      .request<Envelope<schemas["PayoutOwnershipProofDto"]>>(
-        "POST",
-        `/accounts/${accountId}/payout-routes/${routeId}/ownership-proof/prepare`,
-        opts,
-      )
-      .then(unwrap);
+  prepareOwnershipProof(accountId: string, routeId: string, opts?: CallOptions): Promise<schemas["PayoutOwnershipProof"]> {
+    return this.api.one("preparePayoutRouteOwnershipProof", { path: { accountId, routeId } }, opts);
   }
 
-  /** Submits the signed message; on success the route becomes ACTIVE. */
+  /**
+   * Submits the signed message. The proof is accepted at once; the route turns
+   * `ACTIVE` later, so poll it or wait for `PAYOUT_ROUTE_ACTIVATED`.
+   */
   completeOwnershipProof(
     accountId: string,
     routeId: string,
     body: schemas["CompletePayoutOwnershipProofRequest"],
     opts?: CallOptions,
-  ): Promise<schemas["PayoutRouteDto"]> {
-    return this.http
-      .request<Envelope<schemas["PayoutRouteDto"]>>(
-        "POST",
-        `/accounts/${accountId}/payout-routes/${routeId}/ownership-proof/complete`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+  ): Promise<schemas["PayoutRoute"]> {
+    return this.api.one("completePayoutRouteOwnershipProof", { path: { accountId, routeId }, body }, opts);
+  }
+}
+
+export class PayoutBankAccountsResource {
+  constructor(private readonly api: Api) {}
+
+  list(
+    partyId: string,
+    query?: Query<"listPayoutBankAccounts">,
+    opts?: CallOptions,
+  ): Promise<Page<schemas["PayoutBankAccount"]>> {
+    return this.api.page("listPayoutBankAccounts", { path: { partyId }, query }, opts);
+  }
+
+  /**
+   * Registers a beneficiary bank account; it starts PENDING until reviewed. It
+   * cannot be edited afterwards, so supply `beneficiaryPhoneNumber` up front:
+   * some destinations refuse a beneficiary without one.
+   */
+  register(
+    partyId: string,
+    body: schemas["RegisterPayoutBankAccountRequest"],
+    opts?: CallOptions,
+  ): Promise<schemas["PayoutBankAccount"]> {
+    return this.api.one("registerPayoutBankAccount", { path: { partyId }, body }, opts);
+  }
+
+  get(partyId: string, payoutBankAccountId: string, opts?: CallOptions): Promise<schemas["PayoutBankAccount"]> {
+    return this.api.one("getPayoutBankAccount", { path: { partyId, payoutBankAccountId } }, opts);
   }
 }
 
@@ -778,143 +774,148 @@ export class PayoutRoutesResource {
  * undefined.
  */
 export class SupportedAssetsResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /** Tenant-wide supported assets, each carrying its on-chain `decimals`. */
-  list(opts?: CallOptions): Promise<Page<schemas["SupportedAssetView"]>> {
-    return this.http
-      .request<Envelope<schemas["SupportedAssetView"][]>>("GET", "/supported-assets", opts)
-      .then(unwrapPage);
+  list(opts?: CallOptions): Promise<Page<schemas["SupportedAsset"]>> {
+    return this.api.page("listSupportedAssets", {}, opts);
   }
 
   /** Account-scoped view: the same asset rows plus per-asset `permitStatus`. */
-  listForAccount(
-    accountId: string,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["AccountSupportedAssetView"]>> {
-    return this.http
-      .request<Envelope<schemas["AccountSupportedAssetView"][]>>(
-        "GET",
-        `/accounts/${accountId}/supported-assets`,
-        opts,
-      )
-      .then(unwrapPage);
+  listForAccount(accountId: string, opts?: CallOptions): Promise<Page<schemas["AccountSupportedAsset"]>> {
+    return this.api.page("listAccountSupportedAssets", { path: { accountId } }, opts);
   }
+}
+
+/** What earlier SDK versions called the two authentication types. The API only knows the new names. */
+const LEGACY_WEBHOOK_AUTH: Record<string, string> = {
+  ApiKeyAuthenticationMethod: "API_KEY",
+  BasicAuthenticationMethod: "BASIC_AUTHENTICATION",
+};
+
+function withAuthType<B extends { authenticationMethod?: object }>(body: B): B {
+  const method = body?.authenticationMethod as { type?: string } | undefined;
+  const type = LEGACY_WEBHOOK_AUTH[method?.type ?? ""];
+  return type ? { ...body, authenticationMethod: { ...method, type } } : body;
 }
 
 /**
- * Webhook endpoints the tenant registers to receive platform events:
- * `GET/POST /webhooks`, `GET/PUT/DELETE /webhooks/{webhookId}` and
- * `POST /webhooks/{webhookId}/ping`.
+ * Webhook endpoints the tenant registers to receive platform events, and the
+ * history of what was sent to them.
  *
  * Two contract facts every consumer should know:
- *  - `createWebhook` carries NO idempotency envelope - no body field and no
- *    header parameter, unlike the money-moving endpoints. A replayed create
- *    registers a second webhook. Any retry-safety a client layers on top is
- *    a client-side convention and must be presented as one.
+ *  - Registration is NOT deduplicated by the API. A replayed create registers
+ *    a second webhook, so the SDK never repeats one after an unclear failure:
+ *    on a `VenlyError` with `outcome: "unknown"`, list before creating again.
  *  - `authenticationMethod` carries credentials for YOUR endpoint (an API
- *    key or basic-auth pair). The secret fields are write-only on the
- *    contract: the platform stores them server-side and never returns a
- *    stored secret, so no read on this resource can display one.
+ *    key or basic-auth pair). The secret fields are write-only: no read ever
+ *    returns one, and `update` replaces the whole registration, secret included.
+ *
+ * Use `parseWebhook()` in the endpoint that receives them.
  */
 export class WebhooksResource {
-  constructor(private readonly http: Transport) {}
+  constructor(private readonly api: Api) {}
 
   /** Bare array envelope on the wire (no pagination); `Page` carries `resultPresent`. */
-  list(opts?: CallOptions): Promise<Page<schemas["WebhookDto"]>> {
-    return this.http
-      .request<Envelope<schemas["WebhookDto"][]>>("GET", "/webhooks", opts)
-      .then(unwrapPage);
+  list(opts?: CallOptions): Promise<Page<schemas["Webhook"]>> {
+    return this.api.page("listWebhooks", {}, opts);
   }
 
-  create(body: schemas["CreateWebhookRequest"], opts?: CallOptions): Promise<schemas["WebhookDto"]> {
-    return this.http
-      .request<Envelope<schemas["WebhookDto"]>>("POST", "/webhooks", { body, ...opts })
-      .then(unwrap);
+  create(body: schemas["CreateWebhookRequest"], opts?: CallOptions): Promise<schemas["Webhook"]> {
+    return this.api.one("createWebhook", { body: withAuthType(body) }, opts);
   }
 
-  get(webhookId: string, opts?: CallOptions): Promise<schemas["WebhookDto"]> {
-    return this.http
-      .request<Envelope<schemas["WebhookDto"]>>("GET", `/webhooks/${webhookId}`, opts)
-      .then(unwrap);
+  get(webhookId: string, opts?: CallOptions): Promise<schemas["Webhook"]> {
+    return this.api.one("getWebhook", { path: { webhookId } }, opts);
   }
 
-  update(
-    webhookId: string,
-    body: schemas["UpdateWebhookRequest"],
-    opts?: CallOptions,
-  ): Promise<schemas["WebhookDto"]> {
-    return this.http
-      .request<Envelope<schemas["WebhookDto"]>>("PUT", `/webhooks/${webhookId}`, {
-        body,
-        ...opts,
-      })
-      .then(unwrap);
+  update(webhookId: string, body: schemas["UpdateWebhookRequest"], opts?: CallOptions): Promise<schemas["Webhook"]> {
+    return this.api.one("updateWebhook", { path: { webhookId }, body: withAuthType(body) }, opts);
   }
 
   delete(webhookId: string, opts?: CallOptions): Promise<void> {
-    return this.http.request<void>("DELETE", `/webhooks/${webhookId}`, opts);
+    return this.api.raw("deleteWebhook", { path: { webhookId } }, opts);
   }
 
   /**
-   * Fire a test delivery at the registered endpoint. The contract's result
-   * is a void envelope; resolve it as returned so a surface can render the
-   * outcome verbatim.
+   * Queue a `PING` to the registered endpoint. Success means it was accepted
+   * for delivery, not that the endpoint received it.
    */
-  ping(webhookId: string, opts?: CallOptions): Promise<schemas["ResponseEnvelopeVoid"]> {
-    return this.http
-      .request<Envelope<schemas["ResponseEnvelopeVoid"]>>(
-        "POST",
-        `/webhooks/${webhookId}/ping`,
-        opts,
-      )
-      .then(unwrap);
+  ping(webhookId: string, opts?: CallOptions): Promise<schemas["BaseResponse"]> {
+    return this.api.raw("pingWebhook", { path: { webhookId } }, opts);
+  }
+
+  /** One page of what was sent to an endpoint, newest first. Pass `nextPageCursor` back as received. */
+  listDeliveries(
+    webhookId: string,
+    query?: Query<"listWebhookDeliveries">,
+    opts?: CallOptions,
+  ): Promise<schemas["WebhookDeliveryPage"]> {
+    return this.api.one("listWebhookDeliveries", { path: { webhookId }, query }, opts);
+  }
+
+  /** One delivery with its payload and every attempt. */
+  getDelivery(webhookId: string, deliveryId: string, opts?: CallOptions): Promise<schemas["WebhookDeliveryDetail"]> {
+    return this.api.one("getWebhookDelivery", { path: { webhookId, deliveryId } }, opts);
+  }
+
+  /** Send a `FAILURE` or `DISCARDED` delivery again, with its original payload. */
+  resendDelivery(webhookId: string, deliveryId: string, opts?: CallOptions): Promise<schemas["WebhookDelivery"]> {
+    return this.api.one("resendWebhookDelivery", { path: { webhookId, deliveryId } }, opts);
   }
 }
 
-export class PayoutBankAccountsResource {
-  constructor(private readonly http: Transport) {}
+export class CompanyResource {
+  constructor(private readonly api: Api) {}
 
-  list(
-    partyId: string,
-    query?: Query<"list">,
-    opts?: CallOptions,
-  ): Promise<Page<schemas["PayoutBankAccountDto"]>> {
-    return this.http
-      .request<Envelope<schemas["PayoutBankAccountDto"][]>>(
-        "GET",
-        `/parties/${partyId}/payout-bank-accounts`,
-        { query, ...opts },
-      )
-      .then(unwrapPage);
+  /** Your own company: verification, lifecycle, wallet type and supported chains. */
+  get(opts?: CallOptions): Promise<schemas["CompanyProfile"]> {
+    return this.api.one("getOwnCompany", {}, opts);
+  }
+}
+
+/** Your own API credentials. Needs the dashboard scope `manage:credentials`. */
+export class ApiCredentialsResource {
+  constructor(private readonly api: Api) {}
+
+  list(opts?: CallOptions): Promise<schemas["ApiCredential"][]> {
+    return this.api.array("listApiCredentials", {}, opts);
   }
 
-  /** Registers a beneficiary bank account; it starts PENDING until reviewed. */
-  register(
-    partyId: string,
-    body: schemas["RegisterPayoutBankAccountRequest"],
-    opts?: CallOptions,
-  ): Promise<schemas["PayoutBankAccountDto"]> {
-    return this.http
-      .request<Envelope<schemas["PayoutBankAccountDto"]>>(
-        "POST",
-        `/parties/${partyId}/payout-bank-accounts`,
-        { body, ...opts },
-      )
-      .then(unwrap);
+  /** The secret is in this response and nowhere else. */
+  create(body: schemas["CreateApiCredentialRequest"], opts?: CallOptions): Promise<schemas["ApiCredentialWithSecret"]> {
+    return this.api.one("createApiCredential", { body }, opts);
   }
 
-  get(
-    partyId: string,
-    payoutBankAccountId: string,
+  /** Replaces the secret. The old one stops working at once. */
+  rotateSecret(clientId: string, opts?: CallOptions): Promise<schemas["ApiCredentialWithSecret"]> {
+    return this.api.one("rotateApiCredentialSecret", { path: { clientId } }, opts);
+  }
+
+  updateStatus(
+    clientId: string,
+    body: schemas["UpdateApiCredentialStatusRequest"],
     opts?: CallOptions,
-  ): Promise<schemas["PayoutBankAccountDto"]> {
-    return this.http
-      .request<Envelope<schemas["PayoutBankAccountDto"]>>(
-        "GET",
-        `/parties/${partyId}/payout-bank-accounts/${payoutBankAccountId}`,
-        opts,
-      )
-      .then(unwrap);
+  ): Promise<schemas["ApiCredential"]> {
+    return this.api.one("updateApiCredentialStatus", { path: { clientId }, body }, opts);
+  }
+}
+
+/** Invoices Venly issued to you. Not your customers' or suppliers' invoices. */
+export class BillingResource {
+  constructor(private readonly api: Api) {}
+
+  /** Cursor-paginated: pass `nextPageCursor` back as received. */
+  listInvoices(query?: Query<"listInvoices">, opts?: CallOptions): Promise<schemas["InvoicePage"]> {
+    return this.api.one("listInvoices", { query }, opts);
+  }
+
+  getInvoice(invoiceId: string, opts?: CallOptions): Promise<schemas["Invoice"]> {
+    return this.api.one("getInvoice", { path: { invoiceId } }, opts);
+  }
+
+  /** The invoice as a PDF. */
+  downloadInvoice(invoiceId: string, opts?: CallOptions): Promise<ArrayBuffer> {
+    return this.api.raw("downloadInvoice", { path: { invoiceId } }, opts);
   }
 }

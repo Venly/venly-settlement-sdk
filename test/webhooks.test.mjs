@@ -11,13 +11,13 @@ import { VenlyFinanceClient, VenlyApiError, demoCast } from "../dist/esm/index.j
 const mockFinance = () => new VenlyFinanceClient({ environment: "mock" });
 
 const API_KEY_METHOD = {
-  type: "ApiKeyAuthenticationMethod",
+  type: "API_KEY",
   headerName: "X-Api-Key",
   apiKey: "sk-live-verylongsecret-91d7",
 };
 
 const BASIC_METHOD = {
-  type: "BasicAuthenticationMethod",
+  type: "BASIC_AUTHENTICATION",
   username: "events-consumer",
   password: "hunter2-hunter2",
 };
@@ -46,7 +46,7 @@ test("webhooks: create -> list -> get -> update -> delete round-trips", async ()
     authenticationMethod: BASIC_METHOD,
   });
   assert.equal(updated.url, "https://example.com/hooks/settlements-v2");
-  assert.equal(updated.authenticationMethod.type, "BasicAuthenticationMethod");
+  assert.equal(updated.authenticationMethod.type, "BASIC_AUTHENTICATION");
 
   await f.webhooks.delete(created.id);
   assert.equal((await f.webhooks.list()).items.length, 0);
@@ -109,13 +109,14 @@ test("webhooks: validation - url must be https, auth method must be a known vari
       }),
     (e) => e instanceof VenlyApiError && e.status === 400,
   );
-  // The base schema's enum spelling is accepted as an input alias and
-  // normalised to the generated literal on the way out.
+  // SDK 0.8 typed the schema names, which the API answers with 400. The client
+  // translates them, so code written against those types starts working.
   const aliased = await f.webhooks.create({
     url: "https://example.com/hooks/alias",
-    authenticationMethod: { type: "API_KEY", headerName: "X-Api-Key", apiKey: "abcd1234" },
+    authenticationMethod: { type: "ApiKeyAuthenticationMethod", headerName: "X-Api-Key", apiKey: "abcd1234" },
   });
-  assert.equal(aliased.authenticationMethod.type, "ApiKeyAuthenticationMethod");
+  assert.equal(aliased.authenticationMethod.type, "API_KEY");
+  assert.equal(f.mock.calls.at(-1).body.authenticationMethod.type, "API_KEY", "the wire only sees the API's name");
 });
 
 test("webhooks: ping resolves the contract's void envelope, verbatim-renderable", async () => {

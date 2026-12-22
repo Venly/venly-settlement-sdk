@@ -1,8 +1,18 @@
 import type { components } from "../generated/finance.js";
 
 type schemas = components["schemas"];
-type Wallet = schemas["WalletBalanceDto"];
+type Wallet = MockBalanceRow;
 type SupportedAsset = schemas["SupportedAssetView"];
+
+/**
+ * One asset row of a mock account. The store keeps plain numbers per asset; the
+ * wallet route turns them into the wallets the API returns.
+ */
+export interface MockBalanceRow {
+  asset?: string;
+  contractAddress?: string;
+  amount?: { total?: number; available?: number; reserved?: number };
+}
 
 /**
  * Raised when an operation would leave a balance in an impossible state:
@@ -156,7 +166,7 @@ export class Ledger {
   private readonly holds = new Map<string, Hold>();
   private readonly credits = new Map<string, Credit>();
   /**
-   * The authoritative balances, in minor units. `WalletBalanceDto.amount`
+   * The authoritative balances, in minor units. `MockBalanceRow.amount`
    * carries JS numbers, and a double cannot hold 18 decimal places: DAI ships
    * at `decimals: 18`, so re-deriving minor units from the rendered decimal
    * silently truncates every sub-microscopic amount. The ledger therefore owns
