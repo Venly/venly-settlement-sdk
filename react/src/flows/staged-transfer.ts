@@ -45,7 +45,9 @@ export type StagedTransferState =
       error?: unknown;
       reason: "submit-error" | "transfer-failed" | "poll-timeout";
       /**
-       * The money may have moved: no clear answer came back. Offer `confirm()`
+       * The money may have moved and there is no transfer to look at: no clear
+       * answer came back. (After `poll-timeout` there is one. It is still
+       * pending, so follow `transfer.id` and do not send again.) Offer `confirm()`
        * again, which repeats the same request under the same key and cannot
        * send twice. Do not offer a way to compose a new transfer.
        */
@@ -98,7 +100,9 @@ export function validateDraft(draft: TransferDraft): string[] {
  * Whether a payment is still unresolved after another attempt failed. Once one
  * attempt may have gone through, a later refusal proves nothing about it: "no
  * funds" can be the first payment having spent them. Only a success settles it,
- * or the API saying that the original under this key failed.
+ * or `422 idempotency-conflict`, which then says the original failed. That holds
+ * only if you minted the key for this payment and send the identical request:
+ * the API gives the same answer to a changed body.
  */
 export function stillUnresolved(before: boolean, error: unknown): boolean {
   const { status, errors } = (error ?? {}) as { status?: number; errors?: { code?: string }[] };
@@ -128,6 +132,7 @@ export class StagedTransferController {
   #state: StagedTransferState = INITIAL;
   #listeners = new Set<() => void>();
   #disposed = false;
+  #mintedKey = true;
   #pollTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -150,9 +155,10 @@ export class StagedTransferController {
 
   /**
    * Validate and freeze the draft; pins the idempotency key. Refused while an
-   * earlier submission is unresolved: `confirm()` that one first.
+   * earlier submission is running or unresolved: `confirm()` that one first.
    */
   stage(draft: TransferDraft): boolean {
+    if (this.#state.phase === "submitting") return false;
     if (this.#state.phase === "failed" && this.#state.unresolved) return false;
     const issues = validateDraft(draft);
     if (issues.length > 0) {
@@ -160,10 +166,12 @@ export class StagedTransferController {
       return false;
     }
     const bodyKey = (draft.body as { idempotencyKey?: string }).idempotencyKey;
+    this.#mintedKey = bodyKey === undefined;
     this.#set({
       phase: "staged",
       staged: {
-        draft,
+        // A copy: the caller's object can change between two confirms.
+        draft: structuredClone(draft),
         idempotencyKey: bodyKey ?? crypto.randomUUID(),
         stagedAt: new Date().toISOString(),
       },
@@ -211,16 +219,20 @@ export class StagedTransferController {
               { ...draft.body, idempotencyKey },
             );
     } catch (error) {
+      if (!this.#shows(staged)) return;
       this.#set({
         phase: "failed",
         staged,
         error,
         reason: "submit-error",
-        unresolved: stillUnresolved(unresolved, error),
+        // A key the caller brought may already belong to another request.
+        unresolved: this.#mintedKey
+          ? stillUnresolved(unresolved, error)
+          : unresolved || mayHaveGoneThrough(error),
       });
       return;
     }
-    if (this.#disposed) return;
+    if (this.#disposed || !this.#shows(staged)) return;
 
     const next = this.#applyTransfer(staged, transfer);
     if (next.phase === "pending") {
@@ -251,7 +263,7 @@ export class StagedTransferController {
     this.#pollTimer = setTimeout(async () => {
       if (this.#disposed) return;
       if (Date.now() - startedAt > maxPollMs) {
-        this.#set({ phase: "failed", staged, transfer, reason: "poll-timeout", unresolved: true });
+        this.#set({ phase: "failed", staged, transfer, reason: "poll-timeout", unresolved: false });
         return;
       }
       try {

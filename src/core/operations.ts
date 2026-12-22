@@ -255,6 +255,28 @@ export class Operations<Id extends string> {
 }
 
 /**
+ * The retry rule of the operation a raw method and path address, if the contract
+ * has one. Nothing for a keyed operation: only its body shows whether the caller
+ * brought a key, and without one a second send could run twice.
+ */
+export function retryFor(
+  table: Readonly<Record<string, OperationSpec>>,
+  method: string,
+  path: string,
+): RetryClass | undefined {
+  const target = path.split("?")[0].split("/");
+  const known = Object.values(table).find((spec) => {
+    const segments = spec.path.split("/");
+    return (
+      spec.method === method.toUpperCase() &&
+      segments.length === target.length &&
+      segments.every((segment, i) => segment.startsWith("{") || segment === target[i])
+    );
+  })?.retry;
+  return known === "keyed" ? undefined : known;
+}
+
+/**
  * Headers that name exactly one tenant. A raw header, the only way before 0.9,
  * may set it but not contradict it.
  */

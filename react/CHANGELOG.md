@@ -7,7 +7,12 @@
   created a new idempotency key: a second payment if the first had gone through. The
   `failed` state now has `unresolved`, and `confirm()` repeats the same request under the
   same key. It stays unresolved when a later attempt is refused, because "insufficient
-  funds" can be the first payment having spent them. `stage()` returns false meanwhile.
+  funds" can be the first payment having spent them. `stage()` returns false meanwhile,
+  and also while a submission is running.
+- `poll-timeout` is not unresolved: the transfer exists and is still pending. Follow
+  `transfer.id` instead of sending again.
+- The staged request is a copy, so changing your draft object no longer changes what
+  `confirm()` sends.
 - `mayHaveGoneThrough(error)` and `stillUnresolved(before, error)` answer the same
   question for your own mutations.
 - A poll that answers after `reset()` no longer brings the old transfer back.

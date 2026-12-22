@@ -4,7 +4,7 @@ import { TokenManager } from "../core/auth.js";
 import { exactDecimal, type DecimalInput } from "../core/decimal.js";
 import { VenlyRequestError } from "../core/errors.js";
 import { HttpClient, type RequestOptions, type Transport, type VenlyClientEvent } from "../core/http.js";
-import { Operations, withTenant, type FinanceCallOptions } from "../core/operations.js";
+import { Operations, retryFor, withTenant, type FinanceCallOptions } from "../core/operations.js";
 import { iteratePages, type Page, type PageParams } from "../core/pagination.js";
 import { FinanceMockTransport, type VenlyFinanceMock } from "../mock/finance.js";
 
@@ -161,8 +161,6 @@ export class VenlyFinanceClient {
         clientId: options.clientId,
         clientSecret: options.clientSecret,
         fetch: fetchImpl,
-        // Short enough that a call can still try a second time within its own deadline.
-        timeoutMs: Math.min(Math.ceil((options.timeoutMs ?? 60_000) / 3), 15_000),
       });
       this.http = new HttpClient({
         baseUrl: options.baseUrl ?? env.base,
@@ -201,15 +199,20 @@ export class VenlyFinanceClient {
 
   /**
    * Escape hatch for endpoints without a named wrapper. Auth, deadline and
-   * errors still apply; the result is the raw envelope, unchecked. A POST or
-   * PATCH is only retried after an ambiguous failure when its body carries an
-   * `idempotencyKey`. Not available on a client bound to `accountIds`.
+   * errors still apply; the result is the raw envelope, unchecked. Known
+   * operations keep their retry rule. An unknown POST or PATCH is only retried
+   * after an unclear failure when its body carries an `idempotencyKey`. Not
+   * available on a client bound to `accountIds`.
    */
   async request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
     if (this.bound) {
       throw new VenlyRequestError("account-out-of-scope", "client.request() cannot be limited to the bound accounts.");
     }
-    return this.http.request<T>(method, path, { ...options, headers: withTenant(options?.headers, this.tenantId) });
+    return this.http.request<T>(method, path, {
+      retry: retryFor(financeOperations, method, path),
+      ...options,
+      headers: withTenant(options?.headers, this.tenantId),
+    });
   }
 }
 

@@ -3,7 +3,7 @@ import { fundflowOperations, type FundflowOperationId } from "../generated/fundf
 import { TokenManager } from "../core/auth.js";
 import type { DecimalInput } from "../core/decimal.js";
 import { HttpClient, type RequestOptions, type Transport, type VenlyClientEvent } from "../core/http.js";
-import { Operations, type CallOptions } from "../core/operations.js";
+import { Operations, retryFor, type CallOptions } from "../core/operations.js";
 import { iteratePages, type Page, type PageParams } from "../core/pagination.js";
 import { FundflowMockTransport, type VenlyFundflowMock } from "../mock/fundflow.js";
 
@@ -112,8 +112,6 @@ export class FundflowClient {
         clientId: options.clientId,
         clientSecret: options.clientSecret,
         fetch: fetchImpl,
-        // Short enough that a call can still try a second time within its own deadline.
-        timeoutMs: Math.min(Math.ceil((options.timeoutMs ?? 60_000) / 3), 15_000),
       });
       this.http = new HttpClient({
         baseUrl: options.baseUrl ?? env.base,
@@ -138,7 +136,7 @@ export class FundflowClient {
    * errors still apply; the result is the raw envelope, unchecked.
    */
   request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
-    return this.http.request<T>(method, path, options);
+    return this.http.request<T>(method, path, { retry: retryFor(fundflowOperations, method, path), ...options });
   }
 }
 

@@ -59,40 +59,43 @@ export class TokenManager {
     if (rejected === undefined || this.cached?.accessToken === rejected) this.cached = null;
   }
 
-  private async fetchToken(): Promise<string> {
+  private fetchToken(): Promise<string> {
+    // Not AbortSignal.timeout: Node lets the process exit while one is pending,
+    // so a script waiting only for a token would end without an error.
+    const deadline = new AbortController();
+    const timer = setTimeout(
+      () => deadline.abort(new DOMException(`token request timed out after ${this.opts.timeoutMs}ms`, "TimeoutError")),
+      this.opts.timeoutMs,
+    );
+    return abortable(this.requestToken(deadline.signal), deadline.signal).finally(() => clearTimeout(timer));
+  }
+
+  private async requestToken(signal: AbortSignal): Promise<string> {
     const body = new URLSearchParams({
       grant_type: "client_credentials",
       client_id: this.opts.clientId,
       client_secret: this.opts.clientSecret,
     });
-    const signal = AbortSignal.timeout(this.opts.timeoutMs);
-    const res = await abortable(
-      this.opts.fetch(this.opts.tokenUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: body.toString(),
-        signal,
-      }),
+    const res = await this.opts.fetch(this.opts.tokenUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
       signal,
-    );
-    if (!res.ok) {
-      let errBody: unknown;
-      try {
-        errBody = await res.json();
-      } catch {
-        errBody = await res.text().catch(() => undefined);
-      }
-      throw new VenlyAuthError(res.status, errBody);
+    });
+    // A connection lost here is a connection error, not a bad token response.
+    const text = await res.text();
+    let json: unknown;
+    let isJson = true;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      isJson = false;
     }
+    if (!res.ok) throw new VenlyAuthError(res.status, isJson ? json : text);
     // The auth boundary validates the payload shape. A success status with no usable
     // access_token must throw here, not be cached and fail later as a 401 that blames
     // the wrong thing.
-    let json: unknown;
-    try {
-      json = await res.json();
-    } catch {
-      throw new VenlyAuthError(res.status, undefined, "token response was not JSON");
-    }
+    if (!isJson) throw new VenlyAuthError(res.status, undefined, "token response was not JSON");
     const payload = (json ?? {}) as { access_token?: unknown; expires_in?: unknown };
     if (typeof payload.access_token !== "string" || payload.access_token.length === 0) {
       throw new VenlyAuthError(res.status, json, "token response carried no access_token");

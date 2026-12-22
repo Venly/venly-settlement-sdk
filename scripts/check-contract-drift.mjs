@@ -52,7 +52,7 @@ function surface(spec) {
       const names = [...path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
       if (names.length) out.set(`${at} path ${names}`, { types: new Set(), values: new Set() });
       for (const param of [...(item.parameters ?? []), ...(op.parameters ?? [])].map(deref)) {
-        if (param.in !== "path") walk(param.schema, `${at} request ?${param.name}`, !!param.required, []);
+        if (param.in !== "path") walk(param.schema ?? json(param.content) ?? {}, `${at} request ?${param.name}`, !!param.required, []);
       }
       const body = json(deref(op.requestBody)?.content);
       if (body) walk(body, `${at} request body`, true, []);
@@ -83,6 +83,7 @@ export function compare(before, after) {
     if (gone.length) (request ? breaking : additive).push(`no longer listed: ${at} ${gone}`);
     if (added.length) additive.push(`new value: ${at} ${added}`);
     if (request && is.required && !was.required) breaking.push(`now required: ${at}`);
+    if (!request && was.required && !is.required) breaking.push(`may now be missing: ${at}`);
     if (request && was.nullable && !is.nullable) breaking.push(`null no longer accepted: ${at}`);
     // Callers already handle an optional field that is missing.
     if (!request && is.nullable && !was.nullable) (was.required ? breaking : additive).push(`null now possible: ${at}`);

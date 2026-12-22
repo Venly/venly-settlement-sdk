@@ -1784,6 +1784,9 @@ export function PayoutSendFlow({
           onConfirmed={() => {
             // One key per staged draft: a retry of this confirm carries the
             // SAME key and the API replays the original payout.
+            // After an unclear answer only the identical request is safe, even if
+            // the surrounding screen has moved to another account.
+            if (maybeSent && request.variables) return submit(request.variables);
             submit({
               accountId: accountId ?? "",
               body: {

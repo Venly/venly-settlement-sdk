@@ -187,7 +187,8 @@ export class HttpClient implements Transport {
     try {
       return await this.run<T>(method, path, options, { signal: deadline.signal, started, timeoutMs, attempt, emit });
     } catch (error) {
-      const { outcome, status, code, correlationId } = error as Partial<VenlyApiError>;
+      // A caller may abort with any reason, null included.
+      const { outcome, status, code, correlationId } = (error ?? {}) as Partial<VenlyApiError>;
       emit({ type: "failure", outcome, status, errorCode: code, correlationId });
       throw error;
     } finally {
@@ -221,7 +222,8 @@ export class HttpClient implements Transport {
     if (payload !== undefined) headers["Content-Type"] = "application/json";
     // The key the API sees is the one in the body. It is also the one to report.
     const bodyKey = (options.body as { idempotencyKey?: unknown } | undefined)?.idempotencyKey;
-    const key = typeof bodyKey === "string" ? bodyKey : options.idempotencyKey;
+    // A contract operation knows where that is; a raw request keeps it at the top.
+    const key = !options.operation && typeof bodyKey === "string" ? bodyKey : options.idempotencyKey;
     if (method === "POST" || method === "PUT" || method === "PATCH") {
       headers["Idempotency-Key"] = key ?? crypto.randomUUID();
     }
@@ -316,14 +318,11 @@ export class HttpClient implements Transport {
         continue;
       }
 
-      // An earlier attempt may have gone through. Only a replay refused because
-      // the original failed settles that; any other answer is about this attempt.
-      const body = parseOrUndefined(text);
-      const settled = res.status === 422 && firstCode(body) === "idempotency-conflict";
+      // An earlier attempt may have gone through, and no refusal of this one says otherwise.
       const failure = this.apiError(
         res.status,
-        body,
-        { ...context(), outcome: !undecided || !writes ? undefined : settled ? "not_applied" : "unknown" },
+        parseOrUndefined(text),
+        { ...context(), outcome: undecided && writes ? "unknown" : undefined },
         correlationId,
       );
       // The key is held by an attempt that is still running: the documented
@@ -392,8 +391,6 @@ function errorList(body: unknown): ApiErrorBody[] {
   const errors = (body as { errors?: unknown } | null | undefined)?.errors;
   return Array.isArray(errors) ? (errors as ApiErrorBody[]) : [];
 }
-
-const firstCode = (body: unknown): string | undefined => errorList(body)[0]?.code;
 
 function parseOrUndefined(text: string | ArrayBuffer | undefined): unknown {
   try {

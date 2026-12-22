@@ -26,6 +26,8 @@ test("drift: what breaks callers is told apart from what only adds", () => {
   assert.deepEqual(changed({ fields: { extra: { type: "string" } } }).breaking, []);
   assert.equal(changed({ fields: { status: { type: "string", enum: ["A", "B", "C"] } } }).additive.length, 1, "a new status is reported");
   assert.equal(changed({ paths: { "/other": { get: { responses: { 204: {} } } } } }).additive.length, 1);
+  const must = (required) => ({ paths: { "/m": { get: { responses: { 200: { content: { "application/json": { schema: { type: "object", required, properties: { id: { type: "string" } } } } } } } } } } });
+  assert.equal(compare(document(must(["id"])), document(must([]))).breaking.length, 1, "a field that can now be missing breaks");
   const query = (schema, required = false) => ({ paths: { "/list/{id}": { get: { parameters: [{ name: "q", in: "query", required, schema }], responses: { 204: {} } } } } });
   const listed = (over) => compare(document(query({ type: "string" })), document(over));
   assert.equal(listed(query({ type: "integer" })).breaking.length, 1, "a parameter that changed type breaks");

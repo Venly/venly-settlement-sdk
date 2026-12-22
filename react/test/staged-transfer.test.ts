@@ -187,6 +187,47 @@ test("a refusal after an unclear attempt does not unlock a new payment", async (
   }
 });
 
+test("nothing can be staged over a submission that is running", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  c.stage(await seededDraft(clients));
+  clients.finance.mock!.delayNext(20);
+  const running = c.confirm();
+  assert.equal(c.getSnapshot().phase, "submitting");
+  assert.equal(c.stage(await seededDraft(clients)), false);
+  await running;
+  c.dispose();
+});
+
+test("a staged draft is a copy: editing the original changes nothing that is sent", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  const draft = await seededDraft(clients);
+  c.stage(draft);
+  clients.finance.mock!.failNext({ status: 503, code: "unavailable", message: "gone" });
+  await c.confirm();
+  draft.body.description = "edited while waiting";
+  await c.confirm();
+  const bodies = clients.finance.mock!.calls.filter((call) => /transfers\/(fiat|crypto)$/.test(call.path)).map((call) => call.body);
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1], bodies[0]);
+  c.dispose();
+});
+
+test("a key the caller brought is never declared free by a 422", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  const draft = await seededDraft(clients);
+  c.stage({ ...draft, body: { ...draft.body, idempotencyKey: "bill-7" } } as typeof draft);
+  clients.finance.mock!.failNext({ status: 503, code: "unavailable", message: "gone" });
+  await c.confirm();
+  clients.finance.mock!.failNext({ status: 422, code: "idempotency-conflict", message: "used" });
+  await c.confirm();
+  const s = c.getSnapshot();
+  assert.ok(s.phase === "failed" && s.unresolved, "bill-7 may have been paid by an earlier request");
+  c.dispose();
+});
+
 test("stillUnresolved: only the API saying the original failed settles an open attempt", () => {
   const spent = { status: 422, errors: [{ code: "idempotency-conflict" }] };
   assert.equal(stillUnresolved(true, { status: 400, outcome: "not_applied" }), true);
