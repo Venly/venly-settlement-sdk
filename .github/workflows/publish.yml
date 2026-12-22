@@ -1,13 +1,24 @@
 name: publish
 
-# One-click npm publish for both packages. Run it from the Actions tab
-# ("Run workflow"). Requires the NPM_TOKEN repository secret (an npmjs.com
-# granular access token with read/write on the @venlyfinance scope).
-# Tests gate both publishes; if a version is already on npm the job fails
-# loudly instead of overwriting (npm forbids republishing a version).
+# One-click npm publish for the three packages. Run it from the Actions tab
+# ("Run workflow"). Tests gate every publish, and a version that is already on
+# npm is skipped.
+#
+# There is no npm token. npm trusts this workflow through GitHub's identity
+# (https://docs.npmjs.com/trusted-publishers), which each package has to allow
+# once, on npmjs.com under the package's Settings, Trusted publishing:
+#   GitHub Actions, organization Venly, repository venly-settlement-sdk,
+#   workflow publish.yml, no environment, allowed action "npm publish".
+# Do that on the day of a release: an entry that has not published anything
+# within 2 days expires. After its first publish it stays. Renaming this file
+# breaks it.
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # npm's proof that this workflow is publishing
 
 jobs:
   publish-sdk:
@@ -16,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24 # its npm can publish without a token; ci.yml tests on 20
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
       - run: npm run check
@@ -32,8 +43,6 @@ jobs:
           else
             npm publish --access public
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-react:
     runs-on: ubuntu-latest
@@ -45,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24 # its npm can publish without a token; ci.yml tests on 20
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
       # The declarations React ships copy the SDK's types, so build them from the
@@ -66,8 +75,6 @@ jobs:
           else
             npm publish --access public
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-settlement-mcp:
     runs-on: ubuntu-latest
@@ -79,7 +86,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24 # its npm can publish without a token; ci.yml tests on 20
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
       - run: npm run typecheck
@@ -97,5 +104,3 @@ jobs:
           else
             npm publish --access public
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
