@@ -48,6 +48,9 @@ jobs:
           node-version: 20
           registry-url: "https://registry.npmjs.org"
       - run: npm ci
+      # The declarations React ships copy the SDK's types, so build them from the
+      # SDK in this repo, as CI does, and not from the one in the lockfile.
+      - run: bash ../scripts/use-workspace-sdk.sh react
       - run: npm run typecheck
       - run: npm run typecheck:test
       - run: npm test
