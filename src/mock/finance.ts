@@ -984,7 +984,14 @@ export function createFinanceRoutes(store: FinanceMockStore): RouteTable {
     },
     // Permits + allowances
     "GET /accounts/{accountId}/wallets/{walletId}/permits": { kind: "array", items: permitMessages },
-    "POST /accounts/{accountId}/wallets/{walletId}/permits": { kind: "create", base: permitResult },
+    "POST /accounts/{accountId}/wallets/{walletId}/permits": {
+      kind: "handler",
+      handle: ({ body }) =>
+        itemEnvelope({
+          ...permitResult,
+          supportedAssetId: (body as schemas["SubmitPermitRequest"]).supportedAssetId,
+        }),
+    },
     "GET /accounts/{accountId}/wallets/{walletId}/allowances": { kind: "array", items: allowances },
     // Payout surface (contract 1.3.0)
     "GET /parties/{partyId}/payout-bank-accounts": {
