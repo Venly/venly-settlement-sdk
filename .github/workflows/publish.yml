@@ -2,7 +2,8 @@ name: publish
 
 # One-click npm publish for the three packages. Run it from the Actions tab
 # ("Run workflow"). Tests gate every publish, and a version that is already on
-# npm is skipped.
+# npm is skipped. A new settlement-mcp version is then listed in the official MCP
+# Registry, which accepts an organization's listing only from GitHub Actions.
 #
 # There is no npm token. npm trusts this workflow through GitHub's identity
 # (https://docs.npmjs.com/trusted-publishers), which each package has to allow
@@ -104,3 +105,36 @@ jobs:
           else
             npm publish --access public
           fi
+
+  list-settlement-mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: publish-settlement-mcp
+    defaults:
+      run:
+        working-directory: settlement-mcp
+    steps:
+      - uses: actions/checkout@v4
+      - name: List in the MCP Registry if version is new
+        run: |
+          NAME=$(node -p "encodeURIComponent(require('./server.json').name)")
+          PKG=$(node -p "require('./package.json').name")
+          VER=$(node -p "require('./package.json').version")
+          if curl -sf -o /dev/null "https://registry.modelcontextprotocol.io/v0/servers/$NAME/versions/$VER"; then
+            echo "$VER already listed - skipping"
+            exit 0
+          fi
+          # The registry reads the package from npm, which serves a new version
+          # only some minutes after it was published.
+          for _ in $(seq 60); do
+            curl -sf -o /dev/null "https://registry.npmjs.org/$PKG/-/settlement-mcp-$VER.tgz" && break
+            sleep 10
+          done
+          curl -sSfL -o mcp-publisher.tar.gz "$PUBLISHER"
+          echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum -c
+          tar xzf mcp-publisher.tar.gz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
+        env:
+          PUBLISHER: https://github.com/modelcontextprotocol/registry/releases/download/v1.8.28/mcp-publisher_linux_amd64.tar.gz
+          PUBLISHER_SHA256: 8ba42ca239ce11eea875c006dd258e7992ee0bbac2ebc8adcb3a5aeeb9493943
