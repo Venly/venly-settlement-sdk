@@ -1,4 +1,5 @@
 import type { RequestOptions, Transport } from "../core/http.js";
+import { DecimalLiteral } from "../core/decimal.js";
 import { VenlyApiError } from "../core/errors.js";
 import { errorPresets, toErrorEnvelope, type ErrorPresetName, type ErrorSpec } from "./errors.js";
 import type { RequestShape } from "../generated/finance-shapes.js";
@@ -85,6 +86,14 @@ function matchTemplate(template: string, path: string): boolean {
   const p = path.split("/");
   if (t.length !== p.length) return false;
   return t.every((seg, i) => seg === p[i] || (seg.startsWith("{") && seg.endsWith("}")));
+}
+
+/** Amounts reach the mock as exact literals; its store works in numbers. */
+function numeric(value: unknown): unknown {
+  if (value instanceof DecimalLiteral) return Number(value.text);
+  if (Array.isArray(value)) return value.map(numeric);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, numeric(item)]));
 }
 
 /** Extract `{name: value}` path parameters from a matched template. */
@@ -277,7 +286,8 @@ export class MockTransport implements Transport, VenlyMock {
     this.delays.push({ milliseconds, match });
   }
 
-  async request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  async request<T>(method: string, path: string, given: RequestOptions = {}): Promise<T> {
+    const options: RequestOptions = given.body === undefined ? given : { ...given, body: numeric(given.body) };
     const routeKey = this.findRoute(method, path);
 
     const call: MockCall = {
@@ -308,7 +318,8 @@ export class MockTransport implements Transport, VenlyMock {
     if (idx !== -1) {
       const { spec } = this.failures.splice(idx, 1)[0];
       const { status, errors, body } = toErrorEnvelope(spec);
-      throw new VenlyApiError({ status, errors, method, path, body });
+      const idempotencyKey = options.retry === "keyed" ? call.idempotencyKey : undefined;
+      throw new VenlyApiError({ status, errors, method, path, body, idempotencyKey });
     }
 
     if (!routeKey) {

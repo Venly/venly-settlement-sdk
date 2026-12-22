@@ -2,7 +2,15 @@ import type { components } from "../generated/finance.js";
 import { financeResponseShapes } from "../generated/finance-shapes.js";
 import { exchangeRates } from "./fundflow.js";
 import { mockError, type HandlerContext } from "./transport.js";
-import { Ledger, MockLedgerError, type FundsPhase, type LedgerLeg, type LedgerSnapshot } from "./ledger.js";
+import {
+  Ledger,
+  MockLedgerError,
+  type FundsPhase,
+  type LedgerLeg,
+  type LedgerSnapshot,
+  type MockBalanceRow,
+} from "./ledger.js";
+import { plainDecimal } from "../core/decimal.js";
 import {
   EventLog,
   deterministicClock,
@@ -17,7 +25,7 @@ import {
 type schemas = components["schemas"];
 type Party = schemas["PartyDto"];
 type Account = schemas["AccountListItemDto"];
-type Wallet = schemas["WalletBalanceDto"];
+type Wallet = MockBalanceRow;
 type PartyRole = schemas["PartyRoleDto"];
 type VirtualBankAccount = schemas["VirtualBankAccountResponse"];
 type Transfer = schemas["TransferRequestDto"];
@@ -29,6 +37,17 @@ type SupportedAsset = schemas["SupportedAssetView"];
 type AccountSupportedAsset = schemas["AccountSupportedAssetView"];
 type Webhook = schemas["WebhookDto"];
 type WebhookAuthenticationMethod = NonNullable<Webhook["authenticationMethod"]>;
+
+/** Session states a driver accepts: the documented ones plus three the API has retired. */
+export type MockPaymentSessionStatus =
+  | NonNullable<PaymentSession["status"]>
+  | "CONVERTING"
+  | "MINTING"
+  | "COMPLETED";
+
+/** Derived, so replicas and resets agree without storing it. */
+const mockWalletId = (accountId: string, chain: string): string =>
+  `w1f3a8c2-3333-4c30-9d74-${accountId.slice(-12)}${chain === "BASE" ? "" : `-${chain.toLowerCase()}`}`;
 
 /**
  * A simulated inbound bank credit. The Finance API models no such resource:
@@ -213,6 +232,12 @@ const TRANSFER_PHASE: Record<string, FundsPhase> = {
   FAILED: "RELEASED",
 };
 
+const DEFAULT_FAILURE = {
+  REJECTED: "REJECTED_BY_PROVIDER",
+  FAILED: "SEND_FAILED",
+  RETURNED: "RETURNED_BY_BANK",
+} as const satisfies Record<string, Payout["failureReason"]>;
+
 const PAYOUT_PHASE: Record<string, FundsPhase> = {
   REQUESTED: "HELD",
   SENDING: "DEBITED",
@@ -309,8 +334,8 @@ function badRequest(ctx: HandlerContext, message: string): never {
 function idempotencyConflict(ctx: HandlerContext): never {
   mockError(
     {
-      status: 409,
-      code: "concurrent-modification",
+      status: 422,
+      code: "idempotency-conflict",
       message:
         "This idempotency key was already used for a different request body, or for an " +
         "attempt that failed. A failed attempt is never retried under the same key - issue a " +
@@ -667,12 +692,16 @@ export class FinanceMockStore {
 
   // ── Parties ──────────────────────────────────────────────────────────
 
-  listParties(ctx: HandlerContext): Party[] {
-    return applyQueryFilters(
-      this.parties as Record<string, unknown>[],
-      ctx.query,
-      ["externalId", "partyType", "status"],
-    ) as Party[];
+  /** List rows identify a party. Its verification state is on `getParty` only. */
+  listParties(ctx: HandlerContext): schemas["PartyListItem"][] {
+    const rows = applyQueryFilters(this.parties as Record<string, unknown>[], ctx.query, [
+      "externalId",
+      "partyType",
+      "status",
+    ]) as Party[];
+    return rows.map(({ id, externalId, partyType, status, firstName, lastName, name, createdAt }) => ({
+      id, externalId, partyType, status, firstName, lastName, name, createdAt,
+    }));
   }
 
   createParty(ctx: HandlerContext): Party {
@@ -782,8 +811,7 @@ export class FinanceMockStore {
         .push({ partyId: b.partyId, roleType: "ACCOUNT_HOLDER", status: "ACTIVE" });
     }
     // The live API provisions the wallet as a side effect of account
-    // creation; contract 1.3.0 exposes it only as balance rows, and a fresh
-    // wallet holds nothing.
+    // creation, and a fresh wallet holds nothing.
     this.wallets.set(account.id as string, []);
     return toResponseShape("POST /accounts", account as Record<string, unknown>) as Account;
   }
@@ -794,9 +822,33 @@ export class FinanceMockStore {
     return account;
   }
 
-  listWallets(ctx: HandlerContext): Wallet[] {
+  /** The account's wallets as the API sends them: one per chain, balances as decimal strings. */
+  listWallets(ctx: HandlerContext): schemas["Wallet"][] {
+    const { accountId } = ctx.params;
     this.getAccount(ctx);
-    return this.wallets.get(ctx.params.accountId) ?? [];
+    const rows = this.wallets.get(accountId);
+    if (!rows) return [];
+    const chainOf = (row: Wallet) =>
+      this.supportedAssets.find((a) => a.contractAddress === row.contractAddress)?.chain ?? "BASE";
+    const chains = rows.length ? [...new Set(rows.map(chainOf))] : (["BASE"] as const);
+    return chains.map((chain) => ({
+      id: mockWalletId(accountId, chain),
+      chain,
+      type: "VENLY_MANAGED",
+      address: `0x${accountId.replace(/[^0-9a-f]/gi, "").padEnd(40, "0").slice(0, 40)}`,
+      amlStatus: "APPROVED",
+      balances: rows
+        .filter((row) => chainOf(row) === chain)
+        .map(({ asset, contractAddress, amount = {} }) => ({
+          asset,
+          contractAddress,
+          amount: {
+            total: plainDecimal(amount.total ?? 0),
+            available: plainDecimal(amount.available ?? 0),
+            reserved: plainDecimal(amount.reserved ?? 0),
+          },
+        })),
+    }));
   }
 
   listSupportedAssets(): SupportedAsset[] {
@@ -838,12 +890,7 @@ export class FinanceMockStore {
 
   /**
    * Validates the oneOf and masks the writeOnly secret before anything is
-   * stored. Discriminator note, verified against the contract: the base
-   * schema's `type` enum says `API_KEY · BASIC_AUTHENTICATION` while the
-   * discriminator carries no explicit mapping, so the generated types use
-   * the variant schema names as the literals. The mock accepts BOTH
-   * spellings on input and always serves the generated literals, so a
-   * client typed against the generated request shapes round-trips exactly.
+   * stored. The API answers 400 to any `type` other than these two.
    */
   private maskAuthenticationMethod(
     ctx: HandlerContext,
@@ -851,22 +898,22 @@ export class FinanceMockStore {
   ): WebhookAuthenticationMethod {
     const method = input as Record<string, unknown> | undefined;
     const type = method?.type;
-    if (type === "ApiKeyAuthenticationMethod" || type === "API_KEY") {
+    if (type === "API_KEY") {
       if (typeof method?.headerName !== "string" || typeof method?.apiKey !== "string") {
         badRequest(ctx, 'API-key authentication requires "headerName" and "apiKey".');
       }
       return {
-        type: "ApiKeyAuthenticationMethod",
+        type: "API_KEY",
         headerName: method.headerName,
         apiKey: this.maskSecret(method.apiKey),
       };
     }
-    if (type === "BasicAuthenticationMethod" || type === "BASIC_AUTHENTICATION") {
+    if (type === "BASIC_AUTHENTICATION") {
       if (typeof method?.username !== "string" || typeof method?.password !== "string") {
         badRequest(ctx, 'Basic authentication requires "username" and "password".');
       }
       return {
-        type: "BasicAuthenticationMethod",
+        type: "BASIC_AUTHENTICATION",
         username: method.username,
         password: this.maskSecret(method.password),
       };
@@ -874,7 +921,7 @@ export class FinanceMockStore {
     badRequest(
       ctx,
       `Unknown authenticationMethod type "${String(type)}". ` +
-        "Use ApiKeyAuthenticationMethod or BasicAuthenticationMethod.",
+        "Use API_KEY or BASIC_AUTHENTICATION.",
     );
   }
 
@@ -980,10 +1027,47 @@ export class FinanceMockStore {
     const party = this.getParty(ctx);
     return (
       this.ivVerifications.get(party.id as string) ?? {
-        partyId: party.id,
+        partyId: party.id as string,
         status: "NOT_LINKED",
       }
     );
+  }
+
+  /** The mock keeps one verification verdict per party; every onboarding read derives from it. */
+  private verdict(ctx: HandlerContext): { partyId: string; verified: boolean; rejected: boolean } {
+    const party = this.getParty(ctx);
+    const status = party.partyType === "ORGANISATION" ? party.kybStatus : party.kycStatus;
+    return {
+      partyId: party.id as string,
+      verified: status === "VERIFIED",
+      rejected: status === "REJECTED" || status === "DENIED",
+    };
+  }
+
+  getKycStatus(ctx: HandlerContext): schemas["PartyKycStatus"] {
+    const { partyId, verified, rejected } = this.verdict(ctx);
+    return { partyId, verificationState: verified ? "APPROVED" : rejected ? "DECLINED" : "IN_REVIEW", steps: [] };
+  }
+
+  getPartnerOnboarding(ctx: HandlerContext): schemas["PartyPartnerOnboarding"] {
+    const { partyId, verified, rejected } = this.verdict(ctx);
+    return { partyId, status: verified ? "APPROVED" : rejected ? "REJECTED" : "NOT_STARTED", requiredActions: [] };
+  }
+
+  getPartnerTerms(ctx: HandlerContext): schemas["PartyPartnerTerms"] {
+    return { partyId: this.verdict(ctx).partyId, status: "NOT_REQUIRED" };
+  }
+
+  createVerificationLink(ctx: HandlerContext): schemas["PartyVerificationLink"] {
+    const { partyId, verified } = this.verdict(ctx);
+    if (verified) {
+      mockError(
+        { status: 409, code: "party-already-verified", message: "The party is already VERIFIED." },
+        ctx.method,
+        ctx.path,
+      );
+    }
+    return { partyId, verificationUrl: `https://onboard.example/verify/${partyId}` };
   }
 
   /** Mock-only driver: walk a party's IV case to any documented status. */
@@ -1021,9 +1105,7 @@ export class FinanceMockStore {
     return this.virtualBankAccounts.filter((v) => v.accountId === ctx.params.accountId);
   }
 
-  createVirtualBankAccount(
-    ctx: HandlerContext,
-  ): schemas["IdempotentResponseVirtualBankAccountResponse"] {
+  createVirtualBankAccount(ctx: HandlerContext): VirtualBankAccount {
     const account = this.getAccount(ctx);
     const b = ctx.body as schemas["CreateVirtualBankAccountRequest"];
     const intentKey = `${account.id}:${ctx.idempotencyKey ?? b.idempotencyKey}`;
@@ -1033,13 +1115,7 @@ export class FinanceMockStore {
       if (existing.outcome === "failed" || existing.fingerprint !== fingerprint || !existing.result) {
         idempotencyConflict(ctx);
       }
-      return toResponseShape(
-        "POST /accounts/{accountId}/virtual-bank-accounts",
-        {
-          createdResourceId: (existing.result as VirtualBankAccount).id,
-          response: existing.result,
-        } as Record<string, unknown>,
-      ) as schemas["IdempotentResponseVirtualBankAccountResponse"];
+      return existing.result as VirtualBankAccount;
     }
     if (account.status !== "ACTIVE" || account.kycStatus !== "VERIFIED") {
       this.virtualBankAccountIntents.set(intentKey, { fingerprint, outcome: "failed" });
@@ -1063,11 +1139,15 @@ export class FinanceMockStore {
     };
     this.virtualBankAccounts.push(vba);
     this.virtualBankAccountIntents.set(intentKey, { fingerprint, outcome: "succeeded", result: vba });
-    // Contract 1.3.0: creates return the idempotent wrapper, not the bare resource.
-    return toResponseShape(
-      "POST /accounts/{accountId}/virtual-bank-accounts",
-      { createdResourceId: vba.id, response: vba } as Record<string, unknown>,
-    ) as schemas["IdempotentResponseVirtualBankAccountResponse"];
+    return vba;
+  }
+
+  closeVirtualBankAccount(ctx: HandlerContext): VirtualBankAccount {
+    const vba = this.getVirtualBankAccount(ctx);
+    vba.status = "CLOSED";
+    vba.providerClosureStatus = "SUCCEEDED";
+    vba.updatedAt = this.now();
+    return vba;
   }
 
   getVirtualBankAccount(ctx: HandlerContext): VirtualBankAccount {
@@ -1556,17 +1636,29 @@ export class FinanceMockStore {
     return session;
   }
 
-  /**
-   * Returns the updated session. The Finance API exposes no GET for a payment
-   * session - only POST, with the outcome delivered to `callbackUrl` - so a
-   * caller has no other way to observe what this driver did.
-   */
-  advancePaymentSession(id: string, to: NonNullable<schemas["PayInSessionDto"]["status"]>): PaymentSession {
+  listPaymentSessions(ctx: HandlerContext): PaymentSession[] {
+    this.getAccount(ctx);
+    return applyQueryFilters(
+      this.paymentSessions.filter((s) => s.accountId === ctx.params.accountId) as Record<string, unknown>[],
+      ctx.query,
+      ["status"],
+    ) as PaymentSession[];
+  }
+
+  getPaymentSession(ctx: HandlerContext): PaymentSession {
+    const { accountId, sessionId } = ctx.params;
+    const session = this.paymentSessions.find((s) => s.id === sessionId && s.accountId === accountId);
+    if (!session) notFound(ctx, "payment-session-not-found", `No payment session with id ${sessionId}.`);
+    return session;
+  }
+
+  /** Returns the updated session. */
+  advancePaymentSession(id: string, to: MockPaymentSessionStatus): PaymentSession {
     const session = this.paymentSessions.find((s) => s.id === id);
     if (!session) {
       throw new Error(`advancePaymentSession: no payment session with id ${id} in the mock store.`);
     }
-    session.status = to;
+    session.status = to as PaymentSession["status"];
     session.updatedAt = this.now();
     return session;
   }
@@ -1647,6 +1739,44 @@ export class FinanceMockStore {
     return credit;
   }
 
+  /** Each inbound credit as the settled pay-in the API would record for it, newest first. */
+  private payIns(): schemas["PayIn"][] {
+    return this.listInboundCredits().flatMap((credit) => {
+      const vba = this.virtualBankAccounts.find((v) => v.id === credit.virtualBankAccountId);
+      if (!vba?.accountId || !vba.targetCryptocurrency) return [];
+      const amount = plainDecimal(credit.amount) as string;
+      return {
+        id: credit.id,
+        accountId: vba.accountId,
+        virtualBankAccountId: credit.virtualBankAccountId,
+        accountWalletId: mockWalletId(vba.accountId, "BASE"),
+        status: "SETTLED" as const,
+        chain: "BASE" as const,
+        cryptoAsset: vba.targetCryptocurrency,
+        fiatCurrency: credit.currency,
+        grossFiatAmount: amount,
+        grossCryptoAmount: amount,
+        netCryptoAmount: amount,
+        settledAt: credit.receivedAt,
+        createdAt: credit.receivedAt,
+        updatedAt: credit.receivedAt,
+      };
+    });
+  }
+
+  listPayIns(ctx: HandlerContext): schemas["PayIn"][] {
+    return applyQueryFilters(this.payIns(), ctx.query, [
+      "accountId",
+      "virtualBankAccountId",
+    ]) as schemas["PayIn"][];
+  }
+
+  getPayIn(ctx: HandlerContext): schemas["PayIn"] {
+    const payIn = this.payIns().find((p) => p.id === ctx.params.payInId);
+    if (!payIn) notFound(ctx, "pay-in-not-found", `No pay-in with id ${ctx.params.payInId}.`);
+    return payIn;
+  }
+
   /** Return inbound credits, optionally filtered by VBA, newest first. */
   listInboundCredits(virtualBankAccountId?: string): MockInboundCredit[] {
     const credits =
@@ -1677,10 +1807,10 @@ export class FinanceMockStore {
   getPayoutBankAccount(ctx: HandlerContext): PayoutBankAccount {
     this.getParty(ctx);
     const found = this.payoutBankAccounts.find(
-      (a) => a.id === ctx.params.id && a.partyId === ctx.params.partyId,
+      (a) => a.id === ctx.params.payoutBankAccountId && a.partyId === ctx.params.partyId,
     );
     if (!found) {
-      notFound(ctx, "payout-bank-account-not-found", `No payout bank account with id ${ctx.params.id}.`);
+      notFound(ctx, "payout-bank-account-not-found", `No payout bank account with id ${ctx.params.payoutBankAccountId}.`);
     }
     return found;
   }
@@ -1691,15 +1821,14 @@ export class FinanceMockStore {
     // The response's `details` are MASKED rail details: the mock derives the
     // mask from the submitted rail details rather than echoing them whole.
     const details: schemas["MaskedRailDetailsDto"] = {};
-    if (b.railDetails?.iban) details.ibanLast4 = b.railDetails.iban.slice(-4);
-    if (b.railDetails?.bic) details.bic = b.railDetails.bic;
-    if (b.railDetails?.accountNumber) {
-      details.accountNumberLast4 = b.railDetails.accountNumber.slice(-4);
-    }
-    if (b.railDetails?.abaRoutingNumber) details.abaRoutingNumber = b.railDetails.abaRoutingNumber;
-    if (b.railDetails?.accountType) {
-      details.accountType = b.railDetails.accountType as schemas["MaskedRailDetailsDto"]["accountType"];
-    }
+    const given = (b.railDetails ?? {}) as Partial<
+      schemas["SepaRailDetailsInput"] & schemas["UsAchRailDetailsInput"]
+    >;
+    if (given.iban) details.ibanLast4 = given.iban.slice(-4);
+    if (given.bic) details.bic = given.bic;
+    if (given.accountNumber) details.accountNumberLast4 = given.accountNumber.slice(-4);
+    if (given.abaRoutingNumber) details.abaRoutingNumber = given.abaRoutingNumber;
+    if (given.accountType) details.accountType = given.accountType;
     const bankAccount: PayoutBankAccount = {
       id: this.mintId(),
       partyId: party.id,
@@ -1873,7 +2002,7 @@ export class FinanceMockStore {
     return rows.map((p) => ({ ...p }));
   }
 
-  requestPayout(ctx: HandlerContext): schemas["IdempotentResponsePayoutDto"] {
+  requestPayout(ctx: HandlerContext): Payout {
     const account = this.getAccount(ctx);
     const b = ctx.body as schemas["CreatePayoutRequest"];
     const intentKey = `${account.id}:${ctx.idempotencyKey ?? b.idempotencyKey}`;
@@ -1883,12 +2012,9 @@ export class FinanceMockStore {
       if (existing.outcome === "failed" || existing.fingerprint !== fingerprint || !existing.result) {
         idempotencyConflict(ctx);
       }
-      return toResponseShape("POST /accounts/{accountId}/payouts", {
-        createdResourceId: existing.result.id,
-        // Wire projection: the stored intent row may have gained management
-        // twin fields from a later driver call; a replay must not leak them.
-        response: toPayoutWire(existing.result),
-      } as Record<string, unknown>) as schemas["IdempotentResponsePayoutDto"];
+      // Wire projection: the stored intent row may have gained management
+      // twin fields from a later driver call; a replay must not leak them.
+      return toPayoutWire(existing.result);
     }
     if (account.status !== "ACTIVE" || account.kycStatus !== "VERIFIED") {
       this.payoutIntents.set(intentKey, { fingerprint, outcome: "failed" });
@@ -1972,10 +2098,7 @@ export class FinanceMockStore {
     if (payout.fundingMode === "PULL" && route.depositAsset?.name) {
       this.emitBalance(account.id as string, route.depositAsset.name);
     }
-    return toResponseShape("POST /accounts/{accountId}/payouts", {
-      createdResourceId: payout.id,
-      response: toPayoutWire(payout),
-    } as Record<string, unknown>) as schemas["IdempotentResponsePayoutDto"];
+    return toPayoutWire(payout);
   }
 
   /**
@@ -2052,12 +2175,11 @@ export class FinanceMockStore {
       }
     }
     if (to === "REJECTED" || to === "FAILED" || to === "RETURNED") {
-      payout.failureReason =
-        opts?.failureReason ??
+      // The API sends one of a few codes. A driver may assert any text, because
+      // clients have to treat the list as open.
+      payout.failureReason = (opts?.failureReason ??
         payout.failureReason ??
-        (to === "RETURNED"
-          ? "Returned by the receiving bank"
-          : "Rejected by the payout provider");
+        DEFAULT_FAILURE[to]) as Payout["failureReason"];
     }
     // Management-ceremony fields: persisted exactly as asserted, no defaults.
     if (opts?.note !== undefined) payout.note = opts.note;

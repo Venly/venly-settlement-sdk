@@ -1,6 +1,7 @@
 import type {
   FinanceComponents,
   FundflowComponents,
+  WalletBalance,
 } from "@venlyfinance/sdk";
 import type {
   Account,
@@ -49,7 +50,7 @@ type FinanceAliases = [
   Assert<Equal<CreatePartyInput, Finance["CreatePartyRequest"]>>,
   Assert<Equal<Account, Finance["AccountListItemDto"]>>,
   Assert<Equal<CreateAccountInput, Finance["CreateAccountRequest"]>>,
-  Assert<Equal<Wallet, Finance["WalletBalanceDto"]>>,
+  Assert<Equal<Wallet, WalletBalance>>,
   Assert<Equal<VirtualBankAccount, Finance["VirtualBankAccountResponse"]>>,
   Assert<
     Equal<CreateVirtualBankAccountInput, Finance["CreateVirtualBankAccountRequest"]>

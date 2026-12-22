@@ -237,8 +237,8 @@
       "title": "Onboarding block",
       "description": "Company details in, an application status out: creates the organisation and its account through the real operations, renders the verification status verbatim with a humane waiting state, decline-with-review, and a restricted-mode banner.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -262,8 +262,8 @@
       "title": "Bank accounts block",
       "description": "The whitelisting surface withdrawals depend on: your company's own accounts (never third-party payees), seven account-type variants asking exactly the fields each requires, identifier re-entry against transcription slips, and verification status rendered verbatim.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -287,8 +287,8 @@
       "title": "Withdraw block",
       "description": "Fiat out to your own verified bank account, rendered truthfully: destination picker that disables unverified accounts with the reason, a fee quote in the unit you typed, a step-up code on the confirm, four-eyes approval that renders the rule instead of the error, deposit instructions with the mandatory reference, and an event timeline with actors and absolute timestamps.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -318,8 +318,8 @@
       "title": "Receive block",
       "description": "Bank details a payer's finance team actually reads: mandatory payment-reference enforcement, warning above the fields, copy that names the field.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -343,8 +343,8 @@
       "title": "Send block",
       "description": "One door for money leaving the account, forked on what the recipient IS: a person on the platform (transfer), a saved verified recipient (payout), or your own bank account (the withdraw flow). Directory rows carry names and handles, never UUIDs; every money confirm passes a step-up code; reviews render only figures the API has produced; execution is single-shot on a key minted once per staged draft.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0",
         "@radix-ui/react-one-time-password-field@^0.1.16"
       ],
@@ -371,8 +371,8 @@
       "title": "Recipients block",
       "description": "The prerequisite surface for third-party payouts: recipients are parties with the payout-recipient role, each owning reviewed beneficiary bank accounts (details masked server-side), and payments reference a payout ROUTE that activates only after the funding wallet signs an ownership proof. Every route state renders; declined is terminal-negative with a way forward.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -397,8 +397,8 @@
       "title": "Activity block",
       "description": "One feed over both money rails: the account's transfers interleaved with the company's withdrawals and add-money requests, a labelled Scope column, three bands (In progress / Completed / Didn't complete), live-synced detail panels, unified CSV export, and arrow-key row stepping. Mount UnifiedActivityBlock for the full feed, or ActivityBlock for a transfers-only ledger.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -427,8 +427,8 @@
       "title": "Statements block",
       "description": "A fixed-period account statement: calendar-month or custom range, identity (party, account, vIBAN when present), opening and closing walked from the current wallet total through completed transfers, ordered rows, and a print-to-PDF download that reuses the receive pipeline. Coverage is labelled: pay-in sessions are not in this feed.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -454,8 +454,8 @@
       "title": "Reconciliation block",
       "description": "Match inbound bank credits to expected payments without blurring the two feeds: the credit rows are the integrator's own bank/PSP feed (labelled so), the reference codes are Venly-issued. Sectioned exception queue with zero-counts always drawn, a judging workspace with the received evidence left of the candidates, per-signal match rationale instead of a score, a many-to-one builder with a live difference figure, four peer dispositions, and undo that reopens the expected payment.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -480,8 +480,8 @@
       "title": "Console queue block",
       "description": "The operator worklist: sections are actors (your move, waiting on the customer, waiting on a provider, closed), the whose-move value is a pure function of enum values on the row, empty sections stay drawn as zero header rows, ages are labelled for what they measure, and an uncovered state combination renders an explicit not-recognised line instead of a guess. The derivation functions are exported so a consumer can unit-test the join.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -506,8 +506,8 @@
       "title": "Console decision block",
       "description": "Evidence, ceremony and audit trail for one decision: an evidence stack whose omissions are a first-class prop type, a reason input badged as a console note when no operation carries it, an optimistic-locking decision form whose conflict state means re-decide rather than retry, a platform-seat section boundary, and two parallel timeline columns - the decision chain beside money movement.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -535,8 +535,8 @@
       "title": "Console pricing block",
       "description": "Read-only fee pricing screen: the volume-tier table with a worked example computed against the tier a sample amount lands in.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -561,8 +561,8 @@
       "title": "Console simulator block",
       "description": "Sandbox simulator drawer: one control per mock simulation call, a ledger consistency check, and a channel status footer.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -586,8 +586,8 @@
       "title": "Console webhooks block",
       "description": "Webhook management: list, register, edit, delete and ping endpoints, with credentials masked and never redisplayed.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -611,8 +611,8 @@
       "title": "Console tenant block",
       "description": "Tenant overview: company identity, accounts, and the sandbox tenant configuration, all read-only.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [
@@ -637,8 +637,8 @@
       "title": "Balances block",
       "description": "The home surface on the real wallet balance source: available/reserved hero per asset, segmented bar behind the two-bucket threshold, per-asset table, and masking that covers every figure including the chrome miniature.",
       "dependencies": [
-        "@venlyfinance/react@^0.6.0",
-        "@venlyfinance/sdk@^0.7.0",
+        "@venlyfinance/react@^0.7.0",
+        "@venlyfinance/sdk@^0.9.0",
         "@tanstack/react-query@^5.0.0"
       ],
       "registryDependencies": [

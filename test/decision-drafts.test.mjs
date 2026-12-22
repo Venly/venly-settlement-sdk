@@ -223,7 +223,7 @@ test("decision.prepared never lands in the simulated webhook delivery log", asyn
     url: "https://example.com/hooks",
     name: "all events",
     authenticationMethod: {
-      type: "ApiKeyAuthenticationMethod",
+      type: "API_KEY",
       headerName: "X-Api-Key",
       apiKey: "sk-live-verylongsecret-91d7",
     },

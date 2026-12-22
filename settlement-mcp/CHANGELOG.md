@@ -1,11 +1,22 @@
 # Changelog
 
-## 0.11.1 – 2026-10-19
+## 0.12.1 – unreleased
 
-- Listed in the official MCP Registry as `io.github.Venly/settlement-mcp`: adds the
+- Ready for the official MCP Registry as `io.github.Venly/settlement-mcp`: adds the
   `mcpName` field the registry uses to verify npm ownership, and a `server.json`
   describing the package, its stdio transport and its environment variables. No
   runtime change.
+
+## 0.12.0 – 2026-12-22
+
+- **`register_payout_bank_account` collects what the API requires.** `label`, `bankName`
+  and `bankAddress` are now mandatory, and `beneficiaryPhoneNumber` is accepted. Without
+  them a registration that worked in the sandbox was refused by the API. Only the details
+  of the chosen rail are sent.
+- Blueprints pin `@venlyfinance/sdk` 0.9 and `@venlyfinance/react` 0.7. Generated apps on
+  0.8 lose the ID of every payout they create.
+- Runs on `@venlyfinance/sdk` 0.8.2 or 0.9.
+- Uses zod 4 and current dependency patches; `npm audit` reports nothing in what ships.
 
 ## 0.11.0 – 2026-09-18
 

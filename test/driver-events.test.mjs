@@ -30,6 +30,7 @@ test("payout ceremony: register, route create, proof completion and both drivers
     accountHolderName: "Acme Corporation B.V.",
     bankName: "Example Bank N.V.",
     railDetails: { iban: "BE71096123456769" },
+    bankAddress: { street1: "Main Street 1", city: "Berlin", region: "BE", postalCode: "10115", country: "DE" },
   });
   const created = eventsOf(f, "payout_bank_account.created");
   assert.equal(created.length, 1, "registration emits payout_bank_account.created");
@@ -88,8 +89,10 @@ test("reset() replays the seeded world's after() drives, not just its fixtures",
 
   const partyStates = async () => {
     const page = await f.parties.list({ size: 100 });
+    // Verification state is on the single-party read, not on list rows.
+    const parties = await Promise.all(page.items.map((row) => f.parties.get(row.id)));
     return Object.fromEntries(
-      page.items.map((p) => [p.id, p.partyType === "ORGANISATION" ? p.kybStatus : p.kycStatus]),
+      parties.map((p) => [p.id, p.partyType === "ORGANISATION" ? p.kybStatus : p.kycStatus]),
     );
   };
 

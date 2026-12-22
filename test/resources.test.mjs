@@ -60,7 +60,14 @@ test("finance: envelope is unwrapped so methods return the result directly", asy
 });
 
 test("finance: happy path per resource namespace hits the right path/method", async () => {
-  const fetch = mockFetch(() => jsonResponse({ success: true, result: {} }));
+  const fetch = mockFetch((url, { method }) => {
+    const path = new URL(url).pathname;
+    if (method === "GET") return jsonResponse({ success: true, result: [] });
+    if (path.endsWith("/payment-requests/settlements")) {
+      return jsonResponse({ success: true, result: [{ index: 0, paymentRequest: { id: "pr-1" } }] });
+    }
+    return jsonResponse({ success: true, result: { id: "pr-1" } });
+  });
   const client = new VenlyFinanceClient(clientOptions(fetch));
 
   await client.parties.create({ partyType: "INDIVIDUAL", firstName: "A", lastName: "B" });
@@ -112,7 +119,10 @@ test("finance: request() escape hatch applies auth and idempotency", async () =>
 });
 
 test("fundflow: ramp request lifecycle paths", async () => {
-  const fetch = mockFetch(() => jsonResponse({ success: true, result: { id: "r-1" } }));
+  const fetch = mockFetch((url) => {
+    const id = new URL(url).pathname.match(/ramp-requests\/([^/]+)/)?.[1] ?? "r-1";
+    return jsonResponse({ success: true, result: { id } });
+  });
   const client = new FundflowClient(clientOptions(fetch));
 
   await client.rampRequests.create({});

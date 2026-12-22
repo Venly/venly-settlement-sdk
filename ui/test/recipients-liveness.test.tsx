@@ -38,6 +38,7 @@ test("recipients surface: a driver advance reaches the rendered route section", 
     accountHolderName: "Meridian Logistics B.V.",
     bankName: "Example Bank N.V.",
     railDetails: { iban: "BE71096123456769" },
+    bankAddress: { street1: "Main Street 1", city: "Antwerp", region: "VAN", postalCode: "2000", country: "BE" },
   });
   assert.equal(bankAccount.status, "PENDING");
 

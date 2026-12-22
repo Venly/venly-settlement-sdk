@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.9.0 - 2026-12-22
+
+Read [Migrating to 0.9](docs/migrating-to-0.9.md) before upgrading.
+
+### Fixed
+
+- **Created payouts, virtual bank accounts and payment requests are returned.** Eight
+  methods resolved to `undefined` on the API's actual success response, so a caller lost
+  the ID of money that had moved. `settleByReference` also sent the wrong body.
+- **`wallets.list` reads the wallets the API sends.** 0.8 read them as balance rows, which
+  shows a funded account as empty. `wallets.listWallets` returns the wallets themselves.
+- **Writes the API does not deduplicate are never sent twice.** One 503 or dropped
+  connection made 0.8 repeat ramp requests, webhook registrations, parties and routes.
+- **A failed payout keeps its idempotency key.** Errors carry the key, including a
+  generated one, and say whether the request may have gone through (`outcome`).
+- Webhook authentication types use the names the API accepts. The old ones are translated.
+- `referenceData.chains()` works against the API. Fundflow `staging` uses the documented
+  token host. An empty or missing ID no longer calls a different endpoint. `success: false`
+  in a 200 is an error.
+
+### Added
+
+- Named methods for all 77 Finance operations: pay-ins, pay-in session reads, partner
+  onboarding and terms, verification links, virtual bank account closing, webhook delivery
+  history and resend, API credentials, invoices, company profile, shortfall resolution.
+- `payoutState`, `transferState`, `payInState`: what a status means for the money.
+- `parseWebhook`: authenticates a delivery and gives it a deduplication key.
+- Exact amounts: decimal strings in, `exactDecimal()` out.
+- Client options `tenantId`, `accountIds`, `timeoutMs`, `onEvent`; call options `tenantId`,
+  `timeoutMs`, `correlationId`.
+- `VenlyError` and its subclasses `VenlyConnectionError`, `VenlyTimeoutError`,
+  `VenlyResponseError`, `VenlyRequestError`.
+
+### Changed
+
+- Types come from the published contract instead of the service's introspected document.
+  See [docs/contract.md](docs/contract.md).
+- One deadline per call, 60 seconds by default.
+- Requires Node 20. On Node 18, which earlier versions declared, every write failed.
+- Mock mode answers with contract shapes, checked field by field in CI.
+
 ## 0.8.2 - 2026-09-18
 
 - **A token response with no `access_token` throws at the auth boundary.** The token

@@ -150,7 +150,7 @@ export function WebhooksTable({
       key: "auth",
       header: "Authentication",
       cell: (w) =>
-        w.authenticationMethod?.type === "BasicAuthenticationMethod" ? "Basic" : "API key",
+        w.authenticationMethod?.type === "BASIC_AUTHENTICATION" ? "Basic" : "API key",
     },
     {
       key: "status",
@@ -395,16 +395,16 @@ export function WebhookForm({
   const [url, setUrl] = useState(initial?.url ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [auth, setAuth] = useState<AuthChoice>(
-    initial?.authenticationMethod?.type === "BasicAuthenticationMethod" ? "basic" : "apiKey",
+    initial?.authenticationMethod?.type === "BASIC_AUTHENTICATION" ? "basic" : "apiKey",
   );
   const [headerName, setHeaderName] = useState(
-    initial?.authenticationMethod?.type === "ApiKeyAuthenticationMethod"
+    initial?.authenticationMethod?.type === "API_KEY"
       ? (initial.authenticationMethod.headerName ?? "")
       : "",
   );
   const [apiKey, setApiKey] = useState("");
   const [username, setUsername] = useState(
-    initial?.authenticationMethod?.type === "BasicAuthenticationMethod"
+    initial?.authenticationMethod?.type === "BASIC_AUTHENTICATION"
       ? (initial.authenticationMethod.username ?? "")
       : "",
   );
@@ -420,8 +420,8 @@ export function WebhookForm({
     }
     const authenticationMethod =
       auth === "apiKey"
-        ? ({ type: "ApiKeyAuthenticationMethod", headerName, apiKey } as const)
-        : ({ type: "BasicAuthenticationMethod", username, password } as const);
+        ? ({ type: "API_KEY", headerName, apiKey } as const)
+        : ({ type: "BASIC_AUTHENTICATION", username, password } as const);
     if (auth === "apiKey" && (!headerName || !apiKey)) {
       setError("API-key authentication needs a header name and a key.");
       return;
