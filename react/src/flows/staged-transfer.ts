@@ -44,7 +44,23 @@ export type StagedTransferState =
       transfer?: Transfer;
       error?: unknown;
       reason: "submit-error" | "transfer-failed" | "poll-timeout";
+      /**
+       * The money may have moved: no clear answer came back. Offer `confirm()`
+       * again, which repeats the same request under the same key and cannot
+       * send twice. Do not offer a way to compose a new transfer.
+       */
+      unresolved: boolean;
     };
+
+/**
+ * Whether a failed write may still have been carried out. SDK errors say so
+ * themselves (`outcome`); for anything else only a 4xx proves it was refused.
+ */
+export function mayHaveGoneThrough(error: unknown): boolean {
+  const { outcome, status } = (error ?? {}) as { outcome?: string; status?: number };
+  if (outcome !== undefined) return outcome !== "not_applied";
+  return status === undefined || status >= 500;
+}
 
 /**
  * Structural validation only: presence and sign, never business rules the
@@ -87,8 +103,8 @@ const INITIAL: StagedTransferState = { phase: "draft", issues: [] };
  * subscription over this class.
  *
  * draft → stage() → staged → confirm() → submitting → pending → completed
- *                     │  ↑                                    ↘ failed
- *                edit()  └──────────────────────────────────────┘
+ *                     │           ↑                           ↘ failed
+ *                  edit()         └──── confirm() if unresolved ──┘
  */
 export class StagedTransferController {
   #state: StagedTransferState = INITIAL;
@@ -133,7 +149,11 @@ export class StagedTransferController {
     return true;
   }
 
-  /** Back to composing; the staged request (and its key) is discarded. */
+  /**
+   * Back to composing; the staged request (and its key) is discarded. After an
+   * unresolved failure use `confirm()` instead: a new draft gets a new key, and
+   * could pay a second time.
+   */
   edit(): void {
     if (this.#state.phase === "staged") this.#set(INITIAL);
   }
@@ -143,10 +163,15 @@ export class StagedTransferController {
     this.#set(INITIAL);
   }
 
-  /** Execute the staged request, then poll until the transfer is terminal. */
+  /**
+   * Execute the staged request, then poll until the transfer is terminal. Also
+   * repeats a submission that ended unresolved; the API replays the original.
+   */
   async confirm(): Promise<void> {
-    if (this.#state.phase !== "staged") return;
-    const staged = this.#state.staged;
+    const state = this.#state;
+    const staged =
+      state.phase === "staged" || (state.phase === "failed" && state.unresolved) ? state.staged : undefined;
+    if (!staged) return;
     this.#set({ phase: "submitting", staged });
 
     let transfer: Transfer;
@@ -163,7 +188,13 @@ export class StagedTransferController {
               { ...draft.body, idempotencyKey },
             );
     } catch (error) {
-      this.#set({ phase: "failed", staged, error, reason: "submit-error" });
+      this.#set({
+        phase: "failed",
+        staged,
+        error,
+        reason: "submit-error",
+        unresolved: mayHaveGoneThrough(error),
+      });
       return;
     }
     if (this.#disposed) return;
@@ -185,7 +216,7 @@ export class StagedTransferController {
       transfer.status === "COMPLETED"
         ? { phase: "completed", staged, transfer }
         : transfer.status === "FAILED"
-          ? { phase: "failed", staged, transfer, reason: "transfer-failed" }
+          ? { phase: "failed", staged, transfer, reason: "transfer-failed", unresolved: false }
           : { phase: "pending", staged, transfer };
     this.#set(next);
     return next;
@@ -197,7 +228,7 @@ export class StagedTransferController {
     this.#pollTimer = setTimeout(async () => {
       if (this.#disposed) return;
       if (Date.now() - startedAt > maxPollMs) {
-        this.#set({ phase: "failed", staged, transfer, reason: "poll-timeout" });
+        this.#set({ phase: "failed", staged, transfer, reason: "poll-timeout", unresolved: true });
         return;
       }
       try {
@@ -264,9 +295,9 @@ export type CryptoTransferDraft = Omit<Extract<TransferDraft, { kind: "crypto" }
 /**
  * Create a fiat transfer, wired through the staged-transfer flow: stage()
  * freezes the exact request and pins ONE idempotency key per staged draft;
- * confirm() executes once and polls to a terminal status. However often
- * confirm() is retried on the same staged draft, the API replays the same
- * record instead of moving money twice.
+ * confirm() executes once and polls to a terminal status. When no clear
+ * answer came back (`state.unresolved`), confirm() again: the API replays the
+ * same record instead of moving money twice.
  */
 export function useCreateFiatTransfer(options?: StagedTransferOptions) {
   const flow = useStagedTransfer(options);

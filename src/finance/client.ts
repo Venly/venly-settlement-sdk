@@ -17,8 +17,6 @@ type Query<Op extends keyof operations> = operations[Op]["parameters"] extends {
 
 /** Amount fields accept a decimal string as well as a number. */
 type Amounts<T, K extends keyof T> = Omit<T, K> & { [P in K]: undefined extends T[P] ? DecimalInput | undefined : DecimalInput };
-/** The SDK fills the idempotency key in when the caller leaves it out. */
-type OptionalKey<T extends { idempotencyKey: unknown }> = Omit<T, "idempotencyKey"> & Partial<Pick<T, "idempotencyKey">>;
 
 /** Per-call options accepted by every resource method. */
 export type CallOptions = FinanceCallOptions;
@@ -391,7 +389,7 @@ export class VirtualBankAccountsResource {
 
   create(
     accountId: string,
-    body: OptionalKey<schemas["CreateVirtualBankAccountRequest"]>,
+    body: schemas["CreateVirtualBankAccountRequest"],
     opts?: CallOptions,
   ): Promise<schemas["VirtualBankAccount"]> {
     return this.api.one("createVirtualBankAccount", { path: { accountId }, body }, opts);
@@ -432,7 +430,7 @@ export class PaymentSessionsResource {
    */
   create(
     accountId: string,
-    body: OptionalKey<schemas["CreatePayInSessionRequest"]>,
+    body: schemas["CreatePayInSessionRequest"],
     opts?: CallOptions,
   ): Promise<schemas["PaymentSession"]> {
     return this.api.one("createPayInSession", { path: { accountId }, body }, opts);
@@ -479,7 +477,7 @@ export class PaymentRequestsResource {
   /** Create a payment request scoped to an account. */
   create(
     accountId: string,
-    body: Amounts<OptionalKey<schemas["CreatePaymentRequestInput"]>, "amount">,
+    body: Amounts<schemas["CreatePaymentRequestInput"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("createPaymentRequest", { path: { accountId }, body }, opts);
@@ -496,7 +494,7 @@ export class PaymentRequestsResource {
   /** Adjust the reserved amount of a payment request before settlement. */
   update(
     paymentRequestId: string,
-    body: Amounts<OptionalKey<schemas["UpdatePaymentRequestInput"]>, "amount" | "adjustAmountBy">,
+    body: Amounts<schemas["UpdatePaymentRequestInput"], "amount" | "adjustAmountBy">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("updatePaymentRequest", { path: { paymentRequestId }, body }, opts);
@@ -504,7 +502,7 @@ export class PaymentRequestsResource {
 
   /** Adjust the reserved amount, addressed by card-provider reference. */
   updateByReference(
-    body: Amounts<OptionalKey<schemas["UpdatePaymentRequestByReferenceInput"]>, "amount" | "adjustAmountBy">,
+    body: Amounts<schemas["UpdatePaymentRequestByReferenceInput"], "amount" | "adjustAmountBy">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("updatePaymentRequestByReference", { body }, opts);
@@ -517,7 +515,7 @@ export class PaymentRequestsResource {
    */
   settle(
     paymentRequestId: string,
-    body: Amounts<OptionalKey<schemas["SettlePaymentRequestInput"]>, "amount">,
+    body: Amounts<schemas["SettlePaymentRequestInput"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("settlePaymentRequest", { path: { paymentRequestId }, body }, opts);
@@ -525,7 +523,7 @@ export class PaymentRequestsResource {
 
   /** Settle one payment request addressed by card-provider reference. */
   async settleByReference(
-    body: Amounts<OptionalKey<schemas["SettlePaymentRequestByReferenceInput"]>, "amount">,
+    body: Amounts<schemas["SettlePaymentRequestByReferenceInput"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     const idempotencyKey = body.idempotencyKey ?? opts?.idempotencyKey ?? crypto.randomUUID();
@@ -547,7 +545,7 @@ export class PaymentRequestsResource {
   /** Reverse (void/refund) a payment request; reserved funds return to the account wallet. */
   reverse(
     paymentRequestId: string,
-    body: OptionalKey<schemas["ReversePaymentRequestInput"]>,
+    body: schemas["ReversePaymentRequestInput"],
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("reversePaymentRequest", { path: { paymentRequestId }, body }, opts);
@@ -555,7 +553,7 @@ export class PaymentRequestsResource {
 
   /** Reverse a payment request addressed by card-provider reference + externalId. */
   reverseByReference(
-    body: OptionalKey<schemas["ReversePaymentRequestByReferenceInput"]>,
+    body: schemas["ReversePaymentRequestByReferenceInput"],
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("reversePaymentRequestByReference", { body }, opts);
@@ -564,7 +562,7 @@ export class PaymentRequestsResource {
   /** Decide what happens to a payment request that settled for less than it should have. */
   resolveShortfall(
     paymentRequestId: string,
-    body: OptionalKey<schemas["ShortfallResolutionInput"]>,
+    body: schemas["ShortfallResolutionInput"],
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("resolveShortfall", { path: { paymentRequestId }, body }, opts);
@@ -572,7 +570,7 @@ export class PaymentRequestsResource {
 
   /** The same decision, addressed by card-provider reference. */
   resolveShortfallByReference(
-    body: OptionalKey<schemas["ShortfallResolutionByReferenceInput"]>,
+    body: schemas["ShortfallResolutionByReferenceInput"],
     opts?: CallOptions,
   ): Promise<schemas["PaymentRequestDto"]> {
     return this.api.one("resolveShortfallByReference", { body }, opts);
@@ -584,7 +582,7 @@ export class TransfersResource {
 
   createFiat(
     senderAccountId: string,
-    body: Amounts<OptionalKey<schemas["CreateFiatTransferInput"]>, "amount">,
+    body: Amounts<schemas["CreateFiatTransferInput"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["Transfer"]> {
     return this.api.one("createFiatTransfer", { path: { senderAccountId }, body }, opts);
@@ -592,7 +590,7 @@ export class TransfersResource {
 
   createCrypto(
     senderAccountId: string,
-    body: Amounts<OptionalKey<schemas["CreateCryptoTransferInput"]>, "amount">,
+    body: Amounts<schemas["CreateCryptoTransferInput"], "amount">,
     opts?: CallOptions,
   ): Promise<schemas["Transfer"]> {
     return this.api.one("createCryptoTransfer", { path: { senderAccountId }, body }, opts);
@@ -686,7 +684,7 @@ export class PayoutsResource {
    */
   request(
     accountId: string,
-    body: Amounts<OptionalKey<schemas["CreatePayoutRequest"]>, "cryptoAmount">,
+    body: Amounts<schemas["CreatePayoutRequest"], "cryptoAmount">,
     opts?: CallOptions,
   ): Promise<schemas["Payout"]> {
     return this.api.one("requestPayout", { path: { accountId }, body }, opts);

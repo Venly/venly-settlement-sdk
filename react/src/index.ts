@@ -95,6 +95,7 @@ export {
   type CryptoTransferDraft,
   type FiatTransferDraft,
   type StagedRequest,
+  mayHaveGoneThrough,
   type StagedTransferOptions,
   type StagedTransferState,
   type TransferDraft,

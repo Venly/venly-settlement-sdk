@@ -380,6 +380,19 @@ function csv(store: FundflowMockStore): string {
   return [header, ...rows].join("\n");
 }
 
+/** List rows carry less than the resource: no version, no address, no owner. */
+const walletRow = ({
+  id, description, address, chain, verificationStatus, createdAt, updatedAt,
+}: schemas["CompanyWalletDto"]): schemas["CompanyWalletListItem"] => ({
+  id, description, address, chain, verificationStatus, createdAt, updatedAt,
+});
+
+const bankAccountRow = ({
+  id, name, bankName, bankCountry, bankAccountType, supportedRampType, verificationStatus, createdAt, updatedAt,
+}: schemas["CompanyBankAccountDto"]): schemas["CompanyBankAccountListItem"] => ({
+  id, name, bankName, bankCountry, bankAccountType, supportedRampType, verificationStatus, createdAt, updatedAt,
+});
+
 /** Route table over a stateful store: creates persist, transitions obey the state machine. */
 export function createFundflowRoutes(store: FundflowMockStore): RouteTable {
   return {
@@ -481,7 +494,7 @@ export function createFundflowRoutes(store: FundflowMockStore): RouteTable {
     },
     "GET /v1/company-bank-accounts": {
       kind: "handler",
-      handle: (ctx) => listEnvelope(store.listBankAccounts(ctx), ctx.query),
+      handle: (ctx) => listEnvelope(store.listBankAccounts(ctx).map(bankAccountRow), ctx.query),
     },
     "POST /v1/company-bank-accounts": {
       kind: "handler",
@@ -497,7 +510,7 @@ export function createFundflowRoutes(store: FundflowMockStore): RouteTable {
     },
     "GET /v1/company-wallets": {
       kind: "handler",
-      handle: (ctx) => listEnvelope(store.listCompanyWallets(ctx), ctx.query),
+      handle: (ctx) => listEnvelope(store.listCompanyWallets(ctx).map(walletRow), ctx.query),
     },
     "POST /v1/company-wallets": {
       kind: "handler",

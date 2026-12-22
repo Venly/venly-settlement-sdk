@@ -89,8 +89,10 @@ test("reset() replays the seeded world's after() drives, not just its fixtures",
 
   const partyStates = async () => {
     const page = await f.parties.list({ size: 100 });
+    // Verification state is on the single-party read, not on list rows.
+    const parties = await Promise.all(page.items.map((row) => f.parties.get(row.id)));
     return Object.fromEntries(
-      page.items.map((p) => [p.id, p.partyType === "ORGANISATION" ? p.kybStatus : p.kycStatus]),
+      parties.map((p) => [p.id, p.partyType === "ORGANISATION" ? p.kybStatus : p.kycStatus]),
     );
   };
 

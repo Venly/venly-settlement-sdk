@@ -4,6 +4,7 @@ import {
   StagedTransferController,
   validateDraft,
   type TransferDraft,
+  mayHaveGoneThrough,
 } from "../src/flows/staged-transfer.js";
 import { mockClients, waitFor } from "./helpers.js";
 import type { VenlyClients } from "../src/provider.js";
@@ -130,6 +131,47 @@ test("a rejected submit lands in failed/submit-error with the API error attached
   assert.equal(s.phase === "failed" && s.reason, "submit-error");
   assert.ok(s.phase === "failed" && s.error, "error object kept for rendering");
   c.dispose();
+});
+
+test("a submit with no answer can be confirmed again, under the same key", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  c.stage(await seededDraft(clients));
+  clients.finance.mock!.failNext({ status: 503, code: "unavailable", message: "gone" });
+  await c.confirm();
+  const lost = c.getSnapshot();
+  assert.ok(lost.phase === "failed" && lost.unresolved, "a 503 on a write proves nothing");
+
+  await c.confirm();
+  const after = c.getSnapshot();
+  assert.ok(after.phase === "pending" || after.phase === "completed", `resumed, got ${after.phase}`);
+  const keys = clients.finance.mock!.calls
+    .filter((call) => call.route?.startsWith("POST /accounts/{senderAccountId}/transfers"))
+    .map((call) => call.idempotencyKey);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1], "a new key could move the money twice");
+  c.dispose();
+});
+
+test("a refused submit cannot be confirmed again: its key is spent", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  c.stage(await seededDraft(clients));
+  clients.finance.mock!.failNext("VALIDATION_ERROR");
+  await c.confirm();
+  await c.confirm();
+  const s = c.getSnapshot();
+  assert.ok(s.phase === "failed" && !s.unresolved);
+  assert.equal(clients.finance.mock!.calls.filter((call) => call.method === "POST").length, 1);
+  c.dispose();
+});
+
+test("mayHaveGoneThrough: only a clear refusal counts as not sent", () => {
+  assert.equal(mayHaveGoneThrough(new TypeError("fetch failed")), true);
+  assert.equal(mayHaveGoneThrough({ status: 503 }), true, "SDK 0.8 errors carry no outcome");
+  assert.equal(mayHaveGoneThrough({ status: 400 }), false);
+  assert.equal(mayHaveGoneThrough({ status: 503, outcome: "not_applied" }), false);
+  assert.equal(mayHaveGoneThrough({ outcome: "applied" }), true);
 });
 
 test("StrictMode lifecycle: dispose then re-subscribe revives the controller", async () => {

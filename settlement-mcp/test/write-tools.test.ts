@@ -179,7 +179,10 @@ test("register_payout_bank_account nests rail details into the wire body", async
     partyId: "party-1",
     rail: "SEPA",
     fiatCurrency: "EUR",
+    label: "Supplier",
     accountHolderName: "Supplier GmbH",
+    bankName: "Supplier Bank AG",
+    bankAddress: { street1: "Main Street 1", city: "Berlin", region: "BE", postalCode: "10115", country: "DE" },
     iban: "DE89370400440532013999",
     bic: "DEUTDEDBFRA",
   });
@@ -190,7 +193,7 @@ test("register_payout_bank_account nests rail details into the wire body", async
     railDetails: { iban?: string };
   };
   assert.equal(body.rail, "SEPA");
-  assert.equal(body.railDetails.iban, "DE89370400440532013999");
+  assert.deepEqual(body.railDetails, { iban: "DE89370400440532013999", bic: "DEUTDEDBFRA" }, "only this rail's details");
   await h.close();
 });
 

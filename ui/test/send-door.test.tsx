@@ -330,21 +330,21 @@ test("payout detail, COMPLETED: the settled figure and stamp render from the rec
 test("payout detail, RETURNED: money-came-back framing plus the record's reason", () => {
   const html = renderToStaticMarkup(
     <PayoutDetail
-      payout={{ ...payoutBase, status: "RETURNED", failureReason: "Returned by the receiving bank: beneficiary name mismatch" }}
+      payout={{ ...payoutBase, status: "RETURNED", failureReason: "RETURNED_BY_BANK" }}
     />,
   );
   assert.match(
     html,
     /Returned – the receiving bank sent this payout back\. The funds are back in your account\./,
   );
-  assert.match(html, /beneficiary name mismatch/, "failureReason verbatim");
+  assert.match(html, /RETURNED_BY_BANK/, "failureReason verbatim");
 });
 
 test("payout detail, FAILED: failureReason renders verbatim as the alert", () => {
   const html = renderToStaticMarkup(
-    <PayoutDetail payout={{ ...payoutBase, status: "FAILED", failureReason: "Provider rejected the transaction" }} />,
+    <PayoutDetail payout={{ ...payoutBase, status: "FAILED", failureReason: "SEND_FAILED" }} />,
   );
-  assert.match(html, /Provider rejected the transaction/);
+  assert.match(html, /SEND_FAILED/);
 });
 
 test("route-state vocabulary on the send side matches the ceremony's states verbatim", () => {

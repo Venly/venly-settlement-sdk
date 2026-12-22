@@ -692,12 +692,16 @@ export class FinanceMockStore {
 
   // ── Parties ──────────────────────────────────────────────────────────
 
-  listParties(ctx: HandlerContext): Party[] {
-    return applyQueryFilters(
-      this.parties as Record<string, unknown>[],
-      ctx.query,
-      ["externalId", "partyType", "status"],
-    ) as Party[];
+  /** List rows identify a party. Its verification state is on `getParty` only. */
+  listParties(ctx: HandlerContext): schemas["PartyListItem"][] {
+    const rows = applyQueryFilters(this.parties as Record<string, unknown>[], ctx.query, [
+      "externalId",
+      "partyType",
+      "status",
+    ]) as Party[];
+    return rows.map(({ id, externalId, partyType, status, firstName, lastName, name, createdAt }) => ({
+      id, externalId, partyType, status, firstName, lastName, name, createdAt,
+    }));
   }
 
   createParty(ctx: HandlerContext): Party {
