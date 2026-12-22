@@ -6,8 +6,11 @@
   the flow was stuck in `failed`, `confirm()` did nothing, and composing the transfer anew
   created a new idempotency key: a second payment if the first had gone through. The
   `failed` state now has `unresolved`, and `confirm()` repeats the same request under the
-  same key.
-- `mayHaveGoneThrough(error)` answers the same question for your own mutations.
+  same key. It stays unresolved when a later attempt is refused, because "insufficient
+  funds" can be the first payment having spent them. `stage()` returns false meanwhile.
+- `mayHaveGoneThrough(error)` and `stillUnresolved(before, error)` answer the same
+  question for your own mutations.
+- A poll that answers after `reset()` no longer brings the old transfer back.
 - Works with `@venlyfinance/sdk` 0.8.2 and 0.9. Use 0.9: on 0.8 `useRequestPayout` and
   `useCreateVirtualBankAccount` resolve to `undefined`.
 
