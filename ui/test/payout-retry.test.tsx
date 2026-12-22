@@ -8,7 +8,7 @@ import type { PayoutSendFlowProps } from "../registry/blocks/send.js";
 // Everything here is about one number: how many payouts exist at the end.
 
 const window = new GlobalWindow({ url: "http://localhost/" });
-for (const name of ["window", "document", "HTMLElement", "HTMLInputElement", "Element", "Node", "Event", "InputEvent", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"] as const) {
+for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLInputElement", "Element", "Node", "Event", "InputEvent", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"] as const) {
   const value = name === "window" ? window : (window as never as Record<string, unknown>)[name];
   Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 }
