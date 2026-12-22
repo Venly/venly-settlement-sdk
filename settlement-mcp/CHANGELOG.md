@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1 – unreleased
+
+- Ready for the official MCP Registry as `io.github.Venly/settlement-mcp`: adds the
+  `mcpName` field the registry uses to verify npm ownership, and a `server.json`
+  describing the package, its stdio transport and its environment variables. No
+  runtime change.
+
 ## 0.12.0 – 2026-12-22
 
 - **`register_payout_bank_account` collects what the API requires.** `label`, `bankName`

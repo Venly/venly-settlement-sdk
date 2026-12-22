@@ -75,8 +75,14 @@ test("package and MCP server versions stay aligned", () => {
   const packageLock = JSON.parse(
     readFileSync(fileURLToPath(new URL("../package-lock.json", import.meta.url)), "utf8"),
   );
-  assert.equal(packageJson.version, "0.12.0");
+  assert.equal(packageJson.version, "0.12.1");
   assert.equal(SERVER_VERSION, packageJson.version);
   assert.equal(packageLock.version, packageJson.version);
   assert.equal(packageLock.packages[""].version, packageJson.version);
+  // The MCP Registry refuses a listing that disagrees with the npm package.
+  const listing = JSON.parse(readFileSync(fileURLToPath(new URL("../server.json", import.meta.url)), "utf8"));
+  assert.equal(listing.name, packageJson.mcpName);
+  assert.equal(listing.version, packageJson.version);
+  assert.equal(listing.packages[0].identifier, packageJson.name);
+  assert.equal(listing.packages[0].version, packageJson.version);
 });
