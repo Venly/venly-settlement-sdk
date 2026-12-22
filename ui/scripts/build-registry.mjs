@@ -32,8 +32,8 @@ const SCHEMA_INDEX = "https://ui.shadcn.com/schema/registry.json";
 // that cannot compile. Keep these at or above what this repo's packages
 // declare (root package.json, react/package.json).
 const RUNTIME_DEPENDENCIES = [
-  "@venlyfinance/react@^0.6.0",
-  "@venlyfinance/sdk@^0.7.0",
+  "@venlyfinance/react@^0.7.0",
+  "@venlyfinance/sdk@^0.9.0",
   "@tanstack/react-query@^5.0.0",
 ];
 

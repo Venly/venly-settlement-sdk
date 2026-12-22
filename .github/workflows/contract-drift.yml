@@ -1,0 +1,25 @@
+name: contract-drift
+
+# Is the API contract this SDK was generated from still the published one?
+# Runs on a schedule, never on pull requests: a documentation release must not
+# turn an unrelated change red. A failing run means: run
+# `npm run contract:refresh`, read the diff, and open a pull request.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm run contract:check

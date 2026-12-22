@@ -207,7 +207,7 @@ export class Operations<Id extends string> {
     const spec = this.table[id];
     let result = envelope?.result;
     if (!isObject(result)) throw this.unusable(id, input, "the result is missing", envelope, key);
-    // SDK 0.5 to 0.8 expected `{ createdResourceId, response }`. The API has
+    // SDK 0.4 to 0.8 expected `{ createdResourceId, response }`. The API has
     // never sent it, but proxies and fixtures written against those versions do.
     if (isObject(result.response) && result.id === undefined) {
       if (result.createdResourceId !== undefined && !same(result.createdResourceId, result.response.id)) {

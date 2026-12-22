@@ -5,8 +5,8 @@
   "title": "Console queue block",
   "description": "The operator worklist: sections are actors (your move, waiting on the customer, waiting on a provider, closed), the whose-move value is a pure function of enum values on the row, empty sections stay drawn as zero header rows, ages are labelled for what they measure, and an uncovered state combination renders an explicit not-recognised line instead of a guess. The derivation functions are exported so a consumer can unit-test the join.",
   "dependencies": [
-    "@venlyfinance/react@^0.6.0",
-    "@venlyfinance/sdk@^0.7.0",
+    "@venlyfinance/react@^0.7.0",
+    "@venlyfinance/sdk@^0.9.0",
     "@tanstack/react-query@^5.0.0"
   ],
   "registryDependencies": [

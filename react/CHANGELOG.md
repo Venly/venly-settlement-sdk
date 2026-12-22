@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 – unreleased
+
+- **A send that ended without an answer can be confirmed again.** After a lost connection
+  the flow was stuck in `failed`, `confirm()` did nothing, and composing the transfer anew
+  created a new idempotency key: a second payment if the first had gone through. The
+  `failed` state now has `unresolved`, and `confirm()` repeats the same request under the
+  same key.
+- `mayHaveGoneThrough(error)` answers the same question for your own mutations.
+- Works with `@venlyfinance/sdk` 0.8.2 and 0.9. Use 0.9: on 0.8 `useRequestPayout` and
+  `useCreateVirtualBankAccount` resolve to `undefined`.
+
 ## 0.1.0
 
 Initial release.

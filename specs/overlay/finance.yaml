@@ -2,10 +2,10 @@
 #
 # Only two things belong here:
 #  1. The payment-request family. This SDK has shipped these operations since
-#     0.5 and the API serves them, but the published document leaves them out.
+#     0.1 and the API serves them, but the published document leaves them out.
 #     Drop each one from this file when the published document includes it; the
 #     build fails on a duplicate, so it cannot be forgotten.
-#  2. Aliases that keep the schema names SDK 0.5 to 0.8 exported.
+#  2. Aliases that keep the schema names SDK 0.4 to 0.8 exported.
 #
 # Never add an operation, field or enum value that is not already public.
 paths:

@@ -32,8 +32,8 @@ const JOURNEY_BLOCKS = {
 
 /** Mirrors DATA_PLANE_PACKAGES in src/frontend.ts. */
 const DATA_PLANE_PACKAGES = {
-  "@venlyfinance/react": "^0.6.0",
-  "@venlyfinance/sdk": "^0.7.0",
+  "@venlyfinance/react": "^0.7.0",
+  "@venlyfinance/sdk": "^0.9.0",
   "@tanstack/react-query": "^5.0.0",
 } as const;
 

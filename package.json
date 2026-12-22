@@ -1,11 +1,11 @@
 {
   "name": "@venlyfinance/sdk",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "TypeScript SDK for the Venly Finance and Fundflow APIs. Generated from the OpenAPI specs, zero runtime dependencies.",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
@@ -29,7 +29,10 @@
     "generate": "node scripts/build-contract.mjs && node scripts/generate-mock-shapes.mjs",
     "build": "rm -rf dist && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/fix-cjs.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
-    "check": "node scripts/check-no-local-paths.mjs && tsc -p tsconfig.esm.json --noEmit"
+    "check": "node scripts/check-no-local-paths.mjs && tsc -p tsconfig.esm.json --noEmit",
+    "contract:check": "node scripts/check-contract-drift.mjs",
+    "contract:refresh": "node scripts/check-contract-drift.mjs --update && npm run generate",
+    "test:consumer": "npm run build && node scripts/consumer-test.mjs"
   },
   "keywords": [
     "venly",

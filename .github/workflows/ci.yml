@@ -30,14 +30,19 @@ jobs:
 
   sdk:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: ${{ matrix.node-version }}
       - run: npm ci
       - run: npm run check
       - run: npm test   # builds ESM + CJS, then runs the full node:test suite
+      # The published package as an outside project sees it, README included.
+      - run: node scripts/consumer-test.mjs
 
   react:
     runs-on: ubuntu-latest

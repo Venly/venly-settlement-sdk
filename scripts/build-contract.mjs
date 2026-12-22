@@ -7,7 +7,7 @@
 // and writes specs/<api>.yaml, the TypeScript types, and the operation table
 // the runtime uses for paths, retries, response checks and exact amounts.
 //
-// The input is the PUBLISHED document on purpose. SDK 0.5 to 0.8 were generated
+// The input is the PUBLISHED document on purpose. SDK 0.4 to 0.8 were generated
 // from the service's introspected document, which describes handler return types
 // rather than the JSON on the wire. That is how payout creation came to resolve
 // to `undefined` and wallets came to be typed as balance rows.
