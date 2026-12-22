@@ -90,20 +90,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      # The example imports the ui kit's source in place (../../ui/registry),
-      # and those files resolve react/@venlyfinance/* from ui/node_modules.
+      # The example imports the ui kit's source in place (../../ui/registry).
       - run: npm ci
         working-directory: ui
-      # Same reason as the ui job: these sources resolve react from
-      # ui/node_modules, so it must be the workspace build.
-      - run: bash scripts/use-workspace-react.sh
-        working-directory: .
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
-      # The example must run against a published SDK whose mock actually
-      # computes: two different quote amounts must yield two different fees.
-      # Fails loudly if the pinned package ever drifts behind the feature.
+      # The published SDK's mock must actually compute: two different quote
+      # amounts yield two different fees. Checked before the overlay below.
       - run: |
           node -e "
           const { FundflowClient } = require('@venlyfinance/sdk');
@@ -116,6 +108,11 @@ jobs:
             console.log('fee quotes compute:', a.amount, b.amount);
           });
           "
+      # Same reason as the ui job: these sources need the workspace packages.
+      - run: bash scripts/use-workspace-react.sh
+        working-directory: .
+      - run: npm run typecheck
+      - run: npm run build
 
   settlement-mcp:
     runs-on: ubuntu-latest
