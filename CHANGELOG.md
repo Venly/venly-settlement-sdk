@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 - unreleased
+## 0.9.0 - 2026-12-22
 
 Read [Migrating to 0.9](docs/migrating-to-0.9.md) before upgrading.
 

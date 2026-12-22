@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.12.0 – unreleased
+## 0.12.0 – 2026-12-22
 
 - **`register_payout_bank_account` collects what the API requires.** `label`, `bankName`
   and `bankAddress` are now mandatory, and `beneficiaryPhoneNumber` is accepted. Without

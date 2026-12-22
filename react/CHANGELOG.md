@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.7.0 – unreleased
+## 0.7.1 – unreleased
+
+- **The type declarations match SDK 0.9.** 0.7.0 was built against 0.8.2, so TypeScript
+  saw the old payout, wallet and statement shapes and the send, balances and statements
+  screens of the UI kit did not compile. The code that runs is unchanged.
+- Requires `@venlyfinance/sdk` 0.9, which these types describe.
+
+## 0.7.0 – 2026-12-22
 
 - **A send that ended without an answer can be confirmed again.** After a lost connection
   the flow was stuck in `failed`, `confirm()` did nothing, and composing the transfer anew
