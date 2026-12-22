@@ -412,6 +412,17 @@ test("a raw tenant header cannot switch a client to another tenant", async () =>
   assert.equal(headers["X-Extra"], "1");
 });
 
+test("client.request() keeps the retry rule for an undefined option and a trailing slash", async () => {
+  for (const [path, extra] of [["/parties", { retry: undefined }], ["/parties/", {}], ["/parties/?a=1", {}]]) {
+    const { client, fetch } = finance([refusal(503, "x"), ok({})]);
+    await failure(client.request("POST", path, { body: { idempotencyKey: "k" }, ...extra }));
+    assert.equal(fetch.apiCalls().length, 1, path);
+  }
+  const { client, fetch } = fundflow([refusal(503, "x"), ok({})]);
+  await failure(client.request("POST", "/v1/ramp-requests/", { body: { idempotencyKey: "k" }, retry: undefined }));
+  assert.equal(fetch.apiCalls().length, 1);
+});
+
 test("client.request() sends a payout without a key once, although payouts.request() repeats", async () => {
   for (const body of [{ cryptoAmount: 1 }, { cryptoAmount: 1, idempotencyKey: "" }]) {
     const { client, fetch } = finance([refusal(503, "x"), refusal(503, "x"), refusal(503, "x")]);

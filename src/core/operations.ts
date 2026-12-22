@@ -264,7 +264,7 @@ export function retryFor(
   method: string,
   path: string,
 ): RetryClass | undefined {
-  const target = path.split("?")[0].split("/");
+  const target = path.split("?")[0].replace(/\/+$/, "").split("/");
   const known = Object.values(table).find((spec) => {
     const segments = spec.path.split("/");
     return (

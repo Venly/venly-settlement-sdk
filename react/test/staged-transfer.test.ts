@@ -249,6 +249,57 @@ test("a poll that answers after reset() does not bring the old transfer back", a
   c.dispose();
 });
 
+test("reset() during a submission keeps its outcome: the transfer, or the open question", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  c.stage(await seededDraft(clients));
+  clients.finance.mock!.delayNext(20);
+  const running = c.confirm();
+  c.reset(); // a dialog closed too early
+  await running;
+  const s = c.getSnapshot();
+  assert.ok(s.phase === "pending" && s.transfer.id, "the ID of a payment that went through");
+  c.reset();
+  assert.equal(c.getSnapshot().phase, "draft");
+
+  c.stage(await seededDraft(clients));
+  clients.finance.mock!.failNext({ status: 503, code: "unavailable", message: "gone" });
+  const lost = c.confirm();
+  c.reset();
+  await lost;
+  const open = c.getSnapshot();
+  assert.ok(open.phase === "failed" && open.unresolved);
+  assert.equal(c.stage(await seededDraft(clients)), false, "no second key while the first is open");
+  c.dispose();
+});
+
+test("an answer that arrives while unmounted is there after the remount, and followed to the end", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5, maxPollMs: 4_000 });
+  c.subscribe(() => {});
+  c.stage(await seededDraft(clients));
+  clients.finance.mock!.delayNext(20);
+  const running = c.confirm();
+  c.dispose();
+  await running;
+  const reads = () => clients.finance.mock!.calls.filter((call) => call.method === "GET" && /\/transfers\/[^/]+$/.test(call.path)).length;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(reads(), 0, "nothing polls for a screen that is gone");
+  const s = c.getSnapshot();
+  assert.ok(s.phase === "pending" && s.transfer.id);
+  c.subscribe(() => {});
+  await waitFor(() => reads() > 0);
+  c.dispose();
+});
+
+test("a draft held in a proxy, as some form libraries do, can be staged", async () => {
+  const clients = mockClients();
+  const c = new StagedTransferController(clients, { pollIntervalMs: 5 });
+  const draft = await seededDraft(clients);
+  assert.equal(c.stage({ ...draft, body: new Proxy(draft.body, {}) } as TransferDraft), true);
+  c.dispose();
+});
+
 test("mayHaveGoneThrough: only a clear refusal counts as not sent", () => {
   assert.equal(mayHaveGoneThrough(new TypeError("fetch failed")), true);
   assert.equal(mayHaveGoneThrough({ status: 503 }), true, "SDK 0.8 errors carry no outcome");

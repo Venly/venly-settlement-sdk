@@ -1262,7 +1262,15 @@ export function PlatformTransferFlow({
           commitLabel={`Send ${formatAmount(staged.amount)} ${unitLabel(staged.unit)}`}
           verifier={verifier}
           submitting={active.state.phase === "submitting"}
-          onCancel={failed?.unresolved ? undefined : () => setFlow({ step: "review", staged })}
+          onCancel={
+            failed?.unresolved
+              ? undefined
+              : () => {
+                  // Refused: its key is spent, so a corrected transfer is staged anew.
+                  if (failed) active.reset();
+                  setFlow({ step: "review", staged });
+                }
+          }
           onConfirmed={() => {
             // The commit fires only after the code verified. Staging pins
             // the idempotency key; retrying this confirm replays the record.
@@ -1743,7 +1751,10 @@ export function PayoutSendFlow({
   // Outlives a single attempt: see stillUnresolved().
   const [maybeSent, setMaybeSent] = useState(false);
   const submit = (input: NonNullable<typeof request.variables>) =>
-    request.mutate(input, { onError: (error) => setMaybeSent((before) => stillUnresolved(before, error)) });
+    request.mutate(input, {
+      onError: (error) => setMaybeSent((before) => stillUnresolved(before, error)),
+      onSuccess: () => setMaybeSent(false),
+    });
   const [flow, setFlow] = useState<PayoutStep>({ step: "pick" });
   const [reportedId, setReportedId] = useState<string | null>(null);
 

@@ -146,8 +146,10 @@ export class StagedTransferController {
     // cleanup dispose() must not leave the controller permanently dead for
     // the remount, or confirm()'s continuation silently drops its state
     // updates and the flow sticks in "submitting".
+    const revived = this.#disposed;
     this.#disposed = false;
     this.#listeners.add(listener);
+    if (revived && this.#state.phase === "pending") this.#poll(this.#state.staged, this.#state.transfer, Date.now());
     return () => this.#listeners.delete(listener);
   };
 
@@ -170,8 +172,9 @@ export class StagedTransferController {
     this.#set({
       phase: "staged",
       staged: {
-        // A copy: the caller's object can change between two confirms.
-        draft: structuredClone(draft),
+        // A copy: the caller's object can change between two confirms. Not
+        // structuredClone, which rejects the proxies some form libraries use.
+        draft: { ...draft, body: { ...draft.body } } as TransferDraft,
         idempotencyKey: bodyKey ?? crypto.randomUUID(),
         stagedAt: new Date().toISOString(),
       },
@@ -188,7 +191,13 @@ export class StagedTransferController {
     if (this.#state.phase === "staged") this.#set(INITIAL);
   }
 
+  /**
+   * Forget this transfer and its key. Ignored while a submission is running: the
+   * answer on its way is the only record of the payment. After an unresolved
+   * failure, call it only once someone has established what happened.
+   */
   reset(): void {
+    if (this.#state.phase === "submitting") return;
     this.#clearPoll();
     this.#set(INITIAL);
   }
@@ -219,7 +228,6 @@ export class StagedTransferController {
               { ...draft.body, idempotencyKey },
             );
     } catch (error) {
-      if (!this.#shows(staged)) return;
       this.#set({
         phase: "failed",
         staged,
@@ -232,10 +240,10 @@ export class StagedTransferController {
       });
       return;
     }
-    if (this.#disposed || !this.#shows(staged)) return;
 
+    // Kept even when disposed: a remount must find the transfer, not a lost one.
     const next = this.#applyTransfer(staged, transfer);
-    if (next.phase === "pending") {
+    if (next.phase === "pending" && !this.#disposed) {
       this.#poll(staged, transfer, Date.now());
     }
   }
@@ -260,6 +268,7 @@ export class StagedTransferController {
   #poll(staged: StagedRequest, transfer: Transfer, startedAt: number): void {
     const interval = this.options.pollIntervalMs ?? 1_500;
     const maxPollMs = this.options.maxPollMs ?? 120_000;
+    this.#clearPoll();
     this.#pollTimer = setTimeout(async () => {
       if (this.#disposed) return;
       if (Date.now() - startedAt > maxPollMs) {

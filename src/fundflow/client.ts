@@ -136,7 +136,10 @@ export class FundflowClient {
    * errors still apply; the result is the raw envelope, unchecked.
    */
   request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
-    return this.http.request<T>(method, path, { retry: retryFor(fundflowOperations, method, path), ...options });
+    return this.http.request<T>(method, path, {
+      ...options,
+      retry: options?.retry ?? retryFor(fundflowOperations, method, path),
+    });
   }
 }
 

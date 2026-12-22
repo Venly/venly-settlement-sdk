@@ -209,8 +209,8 @@ export class VenlyFinanceClient {
       throw new VenlyRequestError("account-out-of-scope", "client.request() cannot be limited to the bound accounts.");
     }
     return this.http.request<T>(method, path, {
-      retry: retryFor(financeOperations, method, path),
       ...options,
+      retry: options?.retry ?? retryFor(financeOperations, method, path),
       headers: withTenant(options?.headers, this.tenantId),
     });
   }

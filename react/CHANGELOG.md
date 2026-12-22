@@ -16,6 +16,8 @@
 - `mayHaveGoneThrough(error)` and `stillUnresolved(before, error)` answer the same
   question for your own mutations.
 - A poll that answers after `reset()` no longer brings the old transfer back.
+- `reset()` is ignored while a submission is running, so its answer is never dropped. An
+  answer that arrives while the component is unmounted is there when it mounts again.
 - Works with `@venlyfinance/sdk` 0.8.2 and 0.9. Use 0.9: on 0.8 `useRequestPayout` and
   `useCreateVirtualBankAccount` resolve to `undefined`.
 
