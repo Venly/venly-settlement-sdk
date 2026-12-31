@@ -54,7 +54,7 @@ Add the separate opt-in flag and dedicated tenant test credentials:
 }
 ```
 
-Allow-listed writes then execute against that QA/staging tenant. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves. Production always refuses, and `prepare_decision` plus `quote_x402_payment` stay mock-only.
+Allow-listed writes then execute against that QA/staging tenant. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves. Production always refuses, and `prepare_decision` plus `quote_x402_payment` stay mock-only.
 
 Put credentials in your user-level client config or your shell environment, not in a project file that gets committed. For example, in `~/.cursor/mcp.json` or Claude Desktop's config:
 

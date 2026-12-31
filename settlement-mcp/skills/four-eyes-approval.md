@@ -26,7 +26,7 @@ must review and approve or reject it.
 4. Call `approve_ramp_request` (or `reject_ramp_request`) with `id` and the
    `version` from step 2.
    - The tool executes against the mock sandbox by default. Without the opt-in
-     flag, it refuses any non-sandbox base URL, in code. Mock is the default. The opt-in sandbox-write profile (VENLY_ENV=qa or staging plus VENLY_MCP_SANDBOX_WRITES=true plus dedicated tenant test credentials) can execute this write against that QA/staging tenant. The environment alone never enables writes, and production always refuses. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
+     flag, it refuses any non-sandbox base URL, in code. Mock is the default. The opt-in sandbox-write profile (VENLY_ENV=qa or staging plus VENLY_MCP_SANDBOX_WRITES=true plus dedicated tenant test credentials) can execute this write against that QA/staging tenant. The environment alone never enables writes, and production always refuses. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
      Production approvals belong to your own reviewed integration
      over `@venlyfinance/sdk`, behind your own ceremony.
 5. On a version conflict (HTTP 409), re-fetch with `get_ramp_request` to get the

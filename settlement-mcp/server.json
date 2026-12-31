@@ -34,7 +34,7 @@
         },
         {
           "name": "VENLY_MCP_SANDBOX_WRITES",
-          "description": "Set true or 1 to opt in to sandbox writes on qa or staging with dedicated tenant test credentials. Default off. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves. Production writes stay refused.",
+          "description": "Set true or 1 to opt in to sandbox writes on qa or staging with dedicated tenant test credentials. Default off. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves. Production writes stay refused.",
           "isRequired": false,
           "format": "string",
           "default": "false"

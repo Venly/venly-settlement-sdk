@@ -262,9 +262,9 @@ Three execution planes, one gate (`src/safety.ts`):
    without the flag, and `prepare_decision` plus `quote_x402_payment` stay
    mock-only on every plane.
 
-Sandbox writes run on Venly Finance QA/staging with test funds. Stablecoin
-legs settle on Base Sepolia testnet, so transfers produce real on-chain
-testnet transactions. Fiat rails are simulated. No real money moves. Enable
+Sandbox writes use test funds only; on QA, stablecoin legs settle on Base
+Sepolia testnet (observed); staging uses the test network configured for
+your tenant; fiat rails are simulated; no real money moves. Enable
 the profile only on a tenant and rails the service owners confirmed are
 test-only.
 
@@ -395,9 +395,9 @@ Sandbox-write config, for a client that reads `mcpServers`:
 ```
 
 Use dedicated tenant test credentials, never production credentials.
-Writes then run on Venly Finance QA/staging with test funds: stablecoin
-legs settle on Base Sepolia testnet (real on-chain testnet transactions),
-fiat rails are simulated, and no real money moves.
+Sandbox writes use test funds only; on QA, stablecoin legs settle on Base
+Sepolia testnet (observed); staging uses the test network configured for
+your tenant; fiat rails are simulated; no real money moves.
 
 Fundflow also exposes a QA sandbox (`https://api-fundflow-qa.venly.io`). If your
 tenant uses different endpoints, override them via the env vars above for

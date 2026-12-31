@@ -49,7 +49,7 @@ Current boundaries:
 - The environment alone never arms writes. Without VENLY_MCP_SANDBOX_WRITES=true, QA, staging and production credentials enable READS only, so existing read sessions never start writing.
 - Production writes refuse with or without the flag. prepare_decision and quote_x402_payment stay mock-only on every plane.
 - Outside the sandbox-write profile, every write/prepare tool refuses any non-sandbox base URL and any credential-shaped parameter before building a request - enforced in code with a test per tool, not a policy note. On every plane, credential-shaped or unexpected parameters refuse, and base-URL overrides (VENLY_FINANCE_BASE_URL, VENLY_FUNDFLOW_BASE_URL, VENLY_TOKEN_URL) refuse writes, because the profile pins the QA/staging destinations.
-- Sandbox writes run on Venly Finance QA/staging with test funds. Stablecoin legs settle on Base Sepolia testnet, so transfers produce real on-chain testnet transactions. Fiat rails are simulated. No real money moves.
+- Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
 - Set VENLY_ENV explicitly to mock, qa, staging or production. An absent value defaults to mock (since 0.3.0), so an unconfigured server never points at real infrastructure.
 - Every mutation result reports the environment that executed in its mode and environment fields: mock, qa or staging.
 - There is no implicit fallback from staging or production to mock.
@@ -96,7 +96,7 @@ Application business logic should continue to use @venlyfinance/sdk on the serve
 3. Confirm the tenant's custody model, enabled chains/assets and regulated-partner coverage.
 4. Use a documented VERIFIED test party/account before provisioning a live EUR virtual bank account.
 5. Run read-only smoke checks through this MCP. Without the opt-in flag its write tools refuse on staging, so reads prove the credentials work with no write risk.
-6. To rehearse writes against the staging tenant from the agent, add VENLY_MCP_SANDBOX_WRITES=true with dedicated tenant test credentials. Allow-listed writes then execute on staging and report environment=staging. prepare_decision and quote_x402_payment stay mock-only, and production stays refused. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
+6. To rehearse writes against the staging tenant from the agent, add VENLY_MCP_SANDBOX_WRITES=true with dedicated tenant test credentials. Allow-listed writes then execute on staging and report environment=staging. prepare_decision and quote_x402_payment stay mock-only, and production stays refused. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
 7. Implement production mutations in your own reviewed integration over @venlyfinance/sdk, behind your own review and confirmation ceremony. This MCP never writes to production.
 
 There is no implicit fallback to mock. Authentication or capability failures must remain visible rather than returning synthetic data.

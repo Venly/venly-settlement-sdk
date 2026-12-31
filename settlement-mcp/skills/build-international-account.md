@@ -20,7 +20,7 @@ stablecoin account or neobank-like customer experience with Venly Finance.
    write/prepare tools refuse a non-mock base URL. An operator can enable the
    sandbox-write profile with `VENLY_ENV=qa` or `staging` plus
    `VENLY_MCP_SANDBOX_WRITES=true` plus dedicated tenant test credentials.
-   Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
+   Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
    Production writes stay refused. `prepare_decision` and `quote_x402_payment`
    stay mock-only. Production mutations belong to the app's own reviewed
    integration over `@venlyfinance/sdk`.

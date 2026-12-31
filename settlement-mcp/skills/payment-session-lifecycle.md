@@ -27,7 +27,7 @@ collections, top-ups.
    will receive the completion webhook on, and an `externalRef` you can
    reconcile on later. An `idempotencyKey` is generated when you don't pass one.
    - The tool executes against the mock fixtures by default. Without the opt-in
-     flag, it refuses any non-sandbox base URL in code. Mock is the default. The opt-in sandbox-write profile (VENLY_ENV=qa or staging plus VENLY_MCP_SANDBOX_WRITES=true plus dedicated tenant test credentials) can execute this write against that QA/staging tenant. The environment alone never enables writes, and production always refuses. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
+     flag, it refuses any non-sandbox base URL in code. Mock is the default. The opt-in sandbox-write profile (VENLY_ENV=qa or staging plus VENLY_MCP_SANDBOX_WRITES=true plus dedicated tenant test credentials) can execute this write against that QA/staging tenant. The environment alone never enables writes, and production always refuses. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
      In the sandbox-write profile the `idempotencyKey` must be a UUID.
      Production sessions belong to your own reviewed integration over
      `@venlyfinance/sdk`.

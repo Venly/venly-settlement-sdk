@@ -14,7 +14,7 @@
   `prepare_decision` plus `quote_x402_payment` stay mock-only. Writes the API
   deduplicates require a caller-supplied `idempotencyKey` in this profile.
   Tool schemas are now loose objects, so credential-shaped or unexpected
-  parameters refuse at the gate instead of being stripped by validation. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
+  parameters refuse at the gate instead of being stripped by validation. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
 
 ## 0.12.0 – 2026-12-22
 

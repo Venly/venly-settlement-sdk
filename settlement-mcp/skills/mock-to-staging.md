@@ -11,9 +11,9 @@
 6. Optional: rehearse writes against the staging test tenant from the agent.
    Add `VENLY_MCP_SANDBOX_WRITES=true` and use dedicated tenant test credentials.
    Allow-listed writes then execute on staging and report `environment: "staging"`.
-   Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs
-   settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails
-   are simulated, and no real money moves. `prepare_decision` and
+   Sandbox writes use test funds only; on QA, stablecoin legs settle on Base
+   Sepolia testnet (observed); staging uses the test network configured for
+   your tenant; fiat rails are simulated; no real money moves. `prepare_decision` and
    `quote_x402_payment` stay mock-only. Supply a stable `idempotencyKey` for every
    transfer, vIBAN, payment session and payout, and reuse it on retries.
 7. Implement production mutations in your own reviewed integration over

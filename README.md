@@ -133,7 +133,7 @@ What the MCP does, and does not do:
 }
 ```
 
-Sandbox writes run on Venly Finance QA/staging with test funds. Stablecoin legs settle on Base Sepolia testnet, so transfers produce real on-chain testnet transactions. Fiat rails are simulated. No real money moves. `prepare_decision` and `quote_x402_payment` stay mock-only, and writes that the API deduplicates need a caller-supplied `idempotencyKey` in this profile. Full safety model: [settlement-mcp/README.md](settlement-mcp/README.md#safety-model-fail-closed-enforced-in-code).
+Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves. `prepare_decision` and `quote_x402_payment` stay mock-only, and writes that the API deduplicates need a caller-supplied `idempotencyKey` in this profile. Full safety model: [settlement-mcp/README.md](settlement-mcp/README.md#safety-model-fail-closed-enforced-in-code).
 
 Client-by-client setup and ready-made config files: [`examples/mcp-clients`](examples/mcp-clients/). Full tool list and safety model: [settlement-mcp/README.md](settlement-mcp/README.md).
 
