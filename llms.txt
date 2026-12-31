@@ -11,7 +11,8 @@ Packages (npm):
 
 Boundaries:
 
-- The MCP reads in mock, staging and production. Its writes and preparation tools run only in mock mode and refuse elsewhere.
+- The MCP reads in mock, QA, staging and production. Its writes run in mock by default and refuse elsewhere, unless the operator enables the sandbox-write profile: VENLY_ENV=qa or staging plus VENLY_MCP_SANDBOX_WRITES=true plus dedicated tenant test credentials. Production writes always refuse. prepare_decision and quote_x402_payment stay mock-only.
+- Sandbox writes run on Venly Finance QA/staging with test funds. Stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
 - Creating a party starts KYC/KYB; it does not complete it.
 - x402: `quote_x402_payment` returns a stub HTTP 402 quote (`mode: "stub"`). It returns no quote reference and does not execute a payment, call a facilitator or move funds, in mock mode or otherwise. The current `agent-payment` blueprint still describes a quote-and-pay sequence; follow the x402 quote walkthrough linked below instead.
 - The MCP has no tool that verifies an account. A newly created account stays unverified until Venly verifies it, and an unverified account cannot get a virtual bank account.

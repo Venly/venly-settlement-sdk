@@ -5,9 +5,19 @@
    storage.
 3. Confirm enabled custody model, chains, assets and regulated-partner coverage.
 4. Use a documented KYC-verified staging account before provisioning a EUR vIBAN.
-5. Run read-only smoke checks through the MCP. Its write/prepare tools stay
-   sandbox-only in every environment - a non-mock base URL is refused in code.
-6. Implement staging/production mutations in your own reviewed integration over
-   `@venlyfinance/sdk`, behind your own review-and-confirm ceremony.
-7. Never fall back implicitly to mock when staging authentication or capability checks
+5. Run read-only smoke checks through the MCP. Without the opt-in flag, its
+   write/prepare tools refuse on staging in code, so reads prove the credentials
+   work with no write risk.
+6. Optional: rehearse writes against the staging test tenant from the agent.
+   Add `VENLY_MCP_SANDBOX_WRITES=true` and use dedicated tenant test credentials.
+   Allow-listed writes then execute on staging and report `environment: "staging"`.
+   Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs
+   settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails
+   are simulated, and no real money moves. `prepare_decision` and
+   `quote_x402_payment` stay mock-only. Supply a stable `idempotencyKey` for every
+   transfer, vIBAN, payment session and payout, and reuse it on retries.
+7. Implement production mutations in your own reviewed integration over
+   `@venlyfinance/sdk`, behind your own review-and-confirm ceremony. This MCP
+   never writes to production.
+8. Never fall back implicitly to mock when staging authentication or capability checks
    fail.

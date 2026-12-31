@@ -161,8 +161,9 @@ export interface VenlyClient {
   getCompanyFees(): Promise<VenlyFee[]>;
 
   // ----- WRITE (POST) -----
-  // Only reachable in mock mode: outside it every write and prepare tool refuses the
-  // target at the sandbox boundary before any of these is called.
+  // Reachable in mock, and on QA/staging under the opt-in sandbox-write
+  // profile. Everywhere else the safety gate refuses the tool before any of
+  // these is called. prepareDecision stays mock-only (see below).
   createParty(body: CreatePartyInput): Promise<Party>;
   createAccount(body: CreateAccountInput): Promise<Account>;
   createVirtualBankAccount(

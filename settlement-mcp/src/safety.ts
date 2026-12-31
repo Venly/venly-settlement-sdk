@@ -1,26 +1,45 @@
 /**
  * The write/prepare-tool safety gate. This is the core safety property of the
- * server, enforced in code with a test per tool, not a policy note:
+ * server, enforced in code with a test per tool, not a policy note.
  *
- *   Every write/prepare tool REFUSES any non-mock base URL and any
- *   credential-shaped parameter. There is no arming path around it.
+ * Three execution planes, one gate:
+ *   1. Mock (default). VENLY_ENV=mock, or unset. Writes execute against
+ *      local fixtures: zero credentials, zero network.
+ *   2. Sandbox-write (opt-in). VENLY_ENV=qa or staging, plus the separate
+ *      operator flag VENLY_MCP_SANDBOX_WRITES=true, plus dedicated tenant
+ *      test credentials. Allow-listed writes execute against that QA or
+ *      staging tenant. The environment alone never arms writes, so
+ *      existing read sessions stay read-only.
+ *   3. Everything else, production included. Reads only. Writes refuse
+ *      before touching any client, with or without the flag.
  *
- * Two rules, both fail closed at tool level:
- *   1. non-mock-base-url – the session resolves to anything other than the
- *      mock sandbox (VENLY_ENV != mock), or a base-URL override points at
- *      real infrastructure. The tool refuses before touching any client.
- *   2. credential-shaped-parameter – an argument's KEY looks like a
+ * Two argument rules apply on every plane, before any client access:
+ *   1. credential-shaped-parameter – an argument's KEY looks like a
  *      credential (secret, api key, token, password, private key) or its
  *      VALUE is shaped like one (Bearer header, JWT, prefixed API key, PEM
- *      private key). Credentials never belong in tool arguments, and the
- *      sandbox needs none.
+ *      private key). Credentials never belong in tool arguments.
+ *   2. unexpected-parameter – a top-level field the tool does not document.
+ *      Tool schemas are loose objects, so unknown fields reach this gate
+ *      instead of being stripped by validation and silently dropped.
+ *
+ * Base-URL overrides (VENLY_FINANCE_BASE_URL, VENLY_FUNDFLOW_BASE_URL,
+ * VENLY_TOKEN_URL) refuse writes on every plane. The sandbox-write profile
+ * pins the QA/staging destinations; an ambiguous target is refused rather
+ * than guessed at. prepare_decision and quote_x402_payment stay mock-only:
+ * they call refuseWrite, and because they are not on SANDBOX_WRITE_TOOLS the flag cannot open them.
  *
  * Reads are unaffected: this gate covers mutations and preparation tools
- * only. Live mutations belong to a reviewed integration over
- * `@venlyfinance/sdk`, never to this MCP.
+ * only.
  */
 
-import { ENVIRONMENT_FLAG, resolveVenlyEnvironment } from "./constants.js";
+import {
+  ENVIRONMENT_FLAG,
+  SANDBOX_WRITE_ENVIRONMENTS,
+  SANDBOX_WRITES_FLAG,
+  resolveVenlyEnvironment,
+  sandboxWritesEnabled,
+  type VenlyEnvironment,
+} from "./constants.js";
 import { errorResult } from "./results.js";
 
 export type EnvLike = Record<string, string | undefined>;
@@ -32,12 +51,58 @@ export const BASE_URL_VARS = [
   "VENLY_TOKEN_URL",
 ] as const;
 
-export type SandboxRefusalRule = "non-mock-base-url" | "credential-shaped-parameter";
+export type SandboxRefusalRule =
+  | "non-mock-base-url"
+  | "credential-shaped-parameter"
+  | "unexpected-parameter"
+  | "sandbox-write-refused"
+  | "missing-idempotency-key";
 
 export interface SandboxRefusal {
   rule: SandboxRefusalRule;
   message: string;
 }
+
+/**
+ * Tools the sandbox-write profile may execute against QA/staging. Every
+ * other write or prepare tool stays mock-only. Owners must still confirm
+ * each tenant and rail is test-only before an operator enables the profile.
+ */
+export const SANDBOX_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "create_party",
+  "create_account",
+  "create_virtual_bank_account",
+  "create_fiat_transfer",
+  "create_crypto_transfer",
+  "approve_ramp_request",
+  "reject_ramp_request",
+  "create_payment_session",
+  "register_payout_bank_account",
+  "create_payout_route",
+  "prepare_payout_ownership_proof",
+  "complete_payout_ownership_proof",
+  "request_payout",
+]);
+
+/** Tools that stay mock-only even when the sandbox-write profile is on. */
+export const MOCK_ONLY_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "prepare_decision",
+  "quote_x402_payment",
+]);
+
+/**
+ * Writes the Finance API deduplicates by the caller-supplied idempotencyKey
+ * in the body. In the sandbox-write profile these refuse without one,
+ * because a server-minted key turns a retry after a lost response into a
+ * second instruction. Mock keeps minting, as before.
+ */
+export const IDEMPOTENCY_KEY_TOOLS: ReadonlySet<string> = new Set([
+  "create_virtual_bank_account",
+  "create_fiat_transfer",
+  "create_crypto_transfer",
+  "create_payment_session",
+  "request_payout",
+]);
 
 /**
  * Rule 1: the sandbox boundary. Null means the session is the mock sandbox
@@ -70,18 +135,36 @@ export function checkSandboxBoundary(tool: string, env: EnvLike): SandboxRefusal
     };
   }
   const pointed = BASE_URL_VARS.filter((key) => Boolean(env[key]));
-  if (pointed.length > 0) {
+  if (pointed.length > 0) return baseUrlOverrideRefusal(tool, pointed, "mock");
+  return null;
+}
+
+/** The base-URL override refusal, worded for the profile that hit it. */
+function baseUrlOverrideRefusal(
+  tool: string,
+  pointed: string[],
+  profile: "mock" | "sandbox-write",
+): SandboxRefusal {
+  const named = `${pointed.join(", ")} ${pointed.length === 1 ? "is" : "are"} set`;
+  if (profile === "sandbox-write") {
     return {
       rule: "non-mock-base-url",
       message:
-        `${tool} refused: ${pointed.join(", ")} ${pointed.length === 1 ? "is" : "are"} set, so this ` +
-        `session is pointed at a non-mock base URL even though ${ENVIRONMENT_FLAG} resolves to mock. ` +
-        `Write and prepare tools execute only against the mock sandbox, so an ambiguous target is ` +
-        `refused rather than guessed at. No request was sent. Unset the base-URL override(s) to ` +
-        `execute in the sandbox.`,
+        `${tool} refused: ${named}, so this session points away from the pinned ` +
+        `${ENVIRONMENT_FLAG} destination. The sandbox-write profile pins the QA and staging ` +
+        `base URLs, so an override is refused rather than guessed at. No request was sent. ` +
+        `Unset the base-URL override(s) to execute.`,
     };
   }
-  return null;
+  return {
+    rule: "non-mock-base-url",
+    message:
+      `${tool} refused: ${named}, so this ` +
+      `session is pointed at a non-mock base URL even though ${ENVIRONMENT_FLAG} resolves to mock. ` +
+      `Write and prepare tools execute only against the mock sandbox, so an ambiguous target is ` +
+      `refused rather than guessed at. No request was sent. Unset the base-URL override(s) to ` +
+      `execute in the sandbox.`,
+  };
 }
 
 /**
@@ -194,4 +277,202 @@ export function refuseNonSandbox(
   const boundary = checkSandboxBoundary(tool, env);
   if (boundary) return errorResult(boundary.message);
   return null;
+}
+
+/**
+ * Top-level fields a tool does not document. Tool schemas are loose objects,
+ * so these reach the handler instead of being stripped by validation.
+ * Returns the first offending field name, or null when args are expected.
+ */
+const ADDRESS_FIELDS = [
+  "addressLine1",
+  "addressLine2",
+  "city",
+  "state",
+  "postalCode",
+  "country",
+] as const;
+
+const PARTY_FIELDS = [
+  "partyType",
+  "externalId",
+  "firstName",
+  "lastName",
+  "name",
+  "vatNumber",
+  "address",
+] as const;
+
+const BANK_ADDRESS_FIELDS = [
+  "street1",
+  "city",
+  "region",
+  "postalCode",
+  "country",
+] as const;
+
+function unexpectedKeys(
+  value: unknown,
+  allowedFields: readonly string[],
+  path: string,
+): string | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const allowed = new Set(allowedFields);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) return path ? path + "." + key : key;
+  }
+  return null;
+}
+
+function nestedUnexpected(args: Record<string, unknown>): string | null {
+  const address = unexpectedKeys(args.address, ADDRESS_FIELDS, "address");
+  if (address !== null) return address;
+  const party = args.party;
+  const partyUnexpected = unexpectedKeys(party, PARTY_FIELDS, "party");
+  if (partyUnexpected !== null) return partyUnexpected;
+  if (party !== null && typeof party === "object" && !Array.isArray(party)) {
+    const nestedAddress = unexpectedKeys(
+      (party as Record<string, unknown>).address,
+      ADDRESS_FIELDS,
+      "party.address",
+    );
+    if (nestedAddress !== null) return nestedAddress;
+  }
+  const bank = unexpectedKeys(args.bankAddress, BANK_ADDRESS_FIELDS, "bankAddress");
+  if (bank !== null) return bank;
+  return null;
+}
+
+export function findUnexpectedParam(
+  args: unknown,
+  allowedFields: readonly string[],
+): string | null {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
+  const top = unexpectedKeys(args, allowedFields, "");
+  if (top !== null) return top;
+  return nestedUnexpected(args as Record<string, unknown>);
+}
+
+/** True when this session runs the opt-in sandbox-write profile. */
+export function sandboxWriteActive(env: EnvLike): boolean {
+  if (!sandboxWritesEnabled(env)) return false;
+  try {
+    return (SANDBOX_WRITE_ENVIRONMENTS as readonly string[]).includes(
+      resolveVenlyEnvironment(env),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface WriteGatePolicy {
+  /** Top-level fields the tool documents. Anything else refuses. */
+  allowedFields: readonly string[];
+}
+
+/**
+ * The gate for allow-listed write tools (SANDBOX_WRITE_TOOLS). Same
+ * argument rules as refuseNonSandbox, plus the profile decision. With the
+ * opt-in off, a non-mock refusal matches refuseNonSandbox, except that
+ * unexpected parameters now refuse on every plane, including mock.
+ * prepare_decision and quote_x402_payment also call this gate, and stay
+ * mock-only because they are absent from SANDBOX_WRITE_TOOLS.
+ */
+export function checkWriteGate(
+  tool: string,
+  args: unknown,
+  env: EnvLike,
+  policy: WriteGatePolicy,
+): SandboxRefusal | null {
+  const credential = findCredentialShapedParam(args);
+  if (credential) {
+    return {
+      rule: "credential-shaped-parameter",
+      message:
+        `${tool} refused: parameter "${credential.path}" looks like a credential (${credential.reason}). ` +
+        `Write and prepare tools on this MCP never accept credential-shaped parameters – the mock ` +
+        `sandbox needs none, and a live credential never belongs in a tool argument. Nothing was ` +
+        `sent or stored.`,
+    };
+  }
+  const unexpected = findUnexpectedParam(args, policy.allowedFields);
+  if (unexpected !== null) {
+    return {
+      rule: "unexpected-parameter",
+      message:
+        `${tool} refused: unexpected parameter "${unexpected}". Write and prepare tools accept ` +
+        `only their documented parameters, and unexpected fields are refused rather than dropped. ` +
+        `Nothing was sent or stored.`,
+    };
+  }
+  const boundary = checkSandboxBoundary(tool, env);
+  if (!boundary) return null;
+  // The default gate refused. Only the sandbox-write profile can still
+  // allow this call, and only for a known cause. Every other refusal
+  // stands exactly as the default gate worded it.
+  let environment: VenlyEnvironment;
+  try {
+    environment = resolveVenlyEnvironment(env);
+  } catch {
+    return boundary;
+  }
+  if (environment === "mock") return boundary;
+  if (!sandboxWritesEnabled(env)) return boundary;
+  if (environment === "production") {
+    return {
+      rule: "sandbox-write-refused",
+      message:
+        `${tool} refused: production writes stay refused even with the sandbox-write profile ` +
+        `enabled (${SANDBOX_WRITES_FLAG}=true). The sandbox-write profile executes only against ` +
+        `qa or staging, with dedicated tenant test credentials. No request was sent.`,
+    };
+  }
+  if (!SANDBOX_WRITE_TOOLS.has(tool)) return boundary;
+  const pointed = BASE_URL_VARS.filter((key) => Boolean(env[key]));
+  if (pointed.length > 0) return baseUrlOverrideRefusal(tool, pointed, "sandbox-write");
+  if (!env.VENLY_CLIENT_ID || !env.VENLY_CLIENT_SECRET) {
+    return {
+      rule: "sandbox-write-refused",
+      message:
+        `${tool} refused: the sandbox-write profile needs dedicated tenant test credentials. ` +
+        `Set VENLY_CLIENT_ID and VENLY_CLIENT_SECRET for a QA or staging test tenant. ` +
+        `No request was sent.`,
+    };
+  }
+  if (IDEMPOTENCY_KEY_TOOLS.has(tool)) {
+    const key = (args as { idempotencyKey?: unknown } | null)?.idempotencyKey;
+    if (typeof key !== "string" || key.trim().length === 0) {
+      return {
+        rule: "missing-idempotency-key",
+        message:
+          `${tool} refused: the sandbox-write profile requires a caller-supplied idempotencyKey. ` +
+          `Supply a stable key for this instruction and reuse the same key on every retry, so a ` +
+          `retry after a lost response returns the original record instead of creating a second ` +
+          `one. No request was sent.`,
+      };
+    }
+    if (
+      tool === "create_payment_session" &&
+      !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(key)
+    ) {
+      return {
+        rule: "missing-idempotency-key",
+        message:
+          tool + " refused: the sandbox-write profile requires a UUID idempotencyKey for a payment session. " +
+          "Supply a stable UUID and reuse the same key on every retry. No request was sent.",
+      };
+    }
+  }
+  return null;
+}
+
+/** checkWriteGate as a ready-to-return MCP error result, or null to run. */
+export function refuseWrite(
+  tool: string,
+  args: unknown,
+  env: EnvLike,
+  policy: WriteGatePolicy,
+): ReturnType<typeof errorResult> | null {
+  const refusal = checkWriteGate(tool, args, env, policy);
+  return refusal ? errorResult(refusal.message) : null;
 }

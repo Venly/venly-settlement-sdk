@@ -110,9 +110,30 @@ The MCP ships workflow skills in [`settlement-mcp/skills/`](settlement-mcp/skill
 
 What the MCP does, and does not do:
 
-- **Reads** work in mock, staging and production. Staging and production reads need `VENLY_CLIENT_ID` and `VENLY_CLIENT_SECRET`.
-- **Writes and preparation tools run only in the mock sandbox.** Outside mock they refuse, whatever credentials are set. Live money movement belongs in your own reviewed integration over `@venlyfinance/sdk`.
+- **Reads** work in mock, QA, staging and production. QA, staging and production reads need `VENLY_CLIENT_ID` and `VENLY_CLIENT_SECRET`.
+- **Writes run in mock by default.** Outside mock they refuse, whatever credentials are set, unless the operator enables the sandbox-write profile below. Production writes always refuse from this MCP. Live money movement belongs in your own reviewed integration over `@venlyfinance/sdk`.
 - It is listed in the official MCP Registry as [`io.github.Venly/settlement-mcp`](https://registry.modelcontextprotocol.io/v0/servers/io.github.Venly%2Fsettlement-mcp/versions/latest).
+
+**Opt-in sandbox writes (QA/staging).** To let the agent run the loop for real on a test tenant, add the separate opt-in flag and dedicated tenant test credentials. The environment alone never turns writes on, so a staging read session stays read-only until you add the flag:
+
+```json
+{
+  "mcpServers": {
+    "venly-finance": {
+      "command": "npx",
+      "args": ["-y", "@venlyfinance/settlement-mcp"],
+      "env": {
+        "VENLY_ENV": "staging",
+        "VENLY_MCP_SANDBOX_WRITES": "true",
+        "VENLY_CLIENT_ID": "<dedicated test-tenant id>",
+        "VENLY_CLIENT_SECRET": "<dedicated test-tenant secret>"
+      }
+    }
+  }
+}
+```
+
+Sandbox writes run on Venly Finance QA/staging with test funds. Stablecoin legs settle on Base Sepolia testnet, so transfers produce real on-chain testnet transactions. Fiat rails are simulated. No real money moves. `prepare_decision` and `quote_x402_payment` stay mock-only, and writes that the API deduplicates need a caller-supplied `idempotencyKey` in this profile. Full safety model: [settlement-mcp/README.md](settlement-mcp/README.md#safety-model-fail-closed-enforced-in-code).
 
 Client-by-client setup and ready-made config files: [`examples/mcp-clients`](examples/mcp-clients/). Full tool list and safety model: [settlement-mcp/README.md](settlement-mcp/README.md).
 
@@ -129,7 +150,7 @@ Node 20 or newer, or any runtime with `fetch` and `crypto`. Zero runtime depende
 | Package | What it is |
 |---|---|
 | [`@venlyfinance/sdk`](.) (root) | The TypeScript SDK: typed methods for the Finance operations and the main Fundflow operations; Fundflow company and user administration is reachable through the raw `request()` escape hatch |
-| [`@venlyfinance/settlement-mcp`](settlement-mcp/) | Venly Finance MCP: SDK-backed tools, runtime-contract blueprints and deterministic review/verify gates for building international money experiences. Mock-first; live writes fail closed. |
+| [`@venlyfinance/settlement-mcp`](settlement-mcp/) | Venly Finance MCP: SDK-backed tools, runtime-contract blueprints and deterministic review/verify gates for building international money experiences. Mock-first; opt-in sandbox writes on QA/staging; production writes fail closed. |
 | [`@venlyfinance/react`](react/) | Headless React layer: provider, TanStack Query hooks, and flow state machines for staged transfers, four-eyes approval, and ramp lifecycles |
 | [`@venlyfinance/ui`](ui/) | Copy-owned UI kit: design tokens (the white-label contract) plus components encoding fintech density, money typography, and state-legibility rules. Not npm-published |
 | [`examples/mock-bank`](examples/mock-bank/) | Runnable example assembling the two: a full account experience in mock mode – fake data, zero credentials. `npm install && npm run dev` |

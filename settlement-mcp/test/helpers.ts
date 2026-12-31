@@ -243,6 +243,7 @@ export class MockVenlyClient implements VenlyClient {
     body: CreateVirtualBankAccountInput,
   ): Promise<VirtualBankAccount> {
     this.track("createVirtualBankAccount");
+    this.lastBody.createVirtualBankAccount = body;
     return {
       id: "vban-created-1",
       accountId,
@@ -264,17 +265,19 @@ export class MockVenlyClient implements VenlyClient {
 
   async createCurrentFiatTransfer(
     _senderAccountId: string,
-    _body: CurrentCreateFiatTransferInput,
+    body: CurrentCreateFiatTransferInput,
   ): Promise<Transfer> {
     this.track("createFiatTransfer");
+    this.lastBody.createFiatTransfer = body;
     return { id: "transfer-fiat-1", status: "PENDING" };
   }
 
   async createCryptoTransfer(
     _senderAccountId: string,
-    _body: CreateCryptoTransferInput,
+    body: CreateCryptoTransferInput,
   ): Promise<Transfer> {
     this.track("createCryptoTransfer");
+    this.lastBody.createCryptoTransfer = body;
     return { id: "transfer-crypto-1", status: "PENDING" };
   }
 
@@ -290,9 +293,10 @@ export class MockVenlyClient implements VenlyClient {
 
   async createPayInSession(
     accountId: string,
-    _body: CreatePayInSessionRequest,
+    body: CreatePayInSessionRequest,
   ): Promise<PaymentSession> {
     this.track("createPayInSession");
+    this.lastBody.createPayInSession = body;
     return {
       id: "session-live-1",
       accountId,
@@ -328,6 +332,7 @@ export class MockVenlyClient implements VenlyClient {
 
   async requestPayout(accountId: string, body: CreatePayoutInput): Promise<Payout> {
     this.track("requestPayout");
+    this.lastBody.requestPayout = body;
     return {
       id: "payout-live-1",
       accountId,

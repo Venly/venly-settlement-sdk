@@ -13,7 +13,7 @@ collections, top-ups.
 
 - `get_account` (read)
 - `list_virtual_bank_accounts` (read)
-- `create_payment_session` (write, mock sandbox only)
+- `create_payment_session` (write, mock by default; QA/staging only with the opt-in sandbox-write profile)
 - `get_transfer` (read)
 
 ## Steps
@@ -26,9 +26,11 @@ collections, top-ups.
 3. `create_payment_session` with the `accountId`, a `callbackUrl` your system
    will receive the completion webhook on, and an `externalRef` you can
    reconcile on later. An `idempotencyKey` is generated when you don't pass one.
-   - The tool executes against the mock fixtures only and refuses any
-     non-sandbox base URL in code. Live sessions belong to your own reviewed
-     integration over `@venlyfinance/sdk`.
+   - The tool executes against the mock fixtures by default. Without the opt-in
+     flag, it refuses any non-sandbox base URL in code. Mock is the default. The opt-in sandbox-write profile (VENLY_ENV=qa or staging plus VENLY_MCP_SANDBOX_WRITES=true plus dedicated tenant test credentials) can execute this write against that QA/staging tenant. The environment alone never enables writes, and production always refuses. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
+     In the sandbox-write profile the `idempotencyKey` must be a UUID.
+     Production sessions belong to your own reviewed integration over
+     `@venlyfinance/sdk`.
 4. Share the returned `paymentUrl` with the payer. Status starts at `CREATED` /
    `PENDING_PAYMENT`.
 5. After payment, the received fiat converts and lands on-chain. Track the
@@ -41,5 +43,7 @@ collections, top-ups.
 - Statuses walk `CREATED → PENDING_PAYMENT → PAYMENT_RECEIVED → CONVERTING →
   MINTING → COMPLETED`, with `FAILED`, `CANCELLED`, `REFUNDING`, `REFUNDED` as
   exits. Only treat `COMPLETED` as settled.
-- Sandbox-only is enforced in code, not a convention: a session against a
-  non-mock base URL is refused before any request is built.
+- The default is enforced in code, not a convention: without
+  `VENLY_MCP_SANDBOX_WRITES=true`, a session against a non-mock base URL is
+  refused before any request is built. Production stays refused even with the
+  flag.

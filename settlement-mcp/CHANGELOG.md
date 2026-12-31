@@ -6,6 +6,15 @@
   `mcpName` field the registry uses to verify npm ownership, and a `server.json`
   describing the package, its stdio transport and its environment variables. No
   runtime change.
+- **Opt-in sandbox-write profile.** Mock stays the default. With
+  `VENLY_ENV=qa` or `staging`, `VENLY_MCP_SANDBOX_WRITES=true` and dedicated
+  tenant test credentials, allow-listed writes execute against that QA/staging
+  tenant and report the real environment in the result. The environment alone
+  never enables writes, production refuses with or without the flag, and
+  `prepare_decision` plus `quote_x402_payment` stay mock-only. Writes the API
+  deduplicates require a caller-supplied `idempotencyKey` in this profile.
+  Tool schemas are now loose objects, so credential-shaped or unexpected
+  parameters refuse at the gate instead of being stripped by validation. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves.
 
 ## 0.12.0 – 2026-12-22
 

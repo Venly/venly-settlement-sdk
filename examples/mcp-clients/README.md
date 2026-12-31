@@ -31,7 +31,30 @@ Ask the agent: "List the accounts." In mock mode `list_accounts` returns `count:
 
 ## Read real data (optional)
 
-Reads work in staging and production with credentials. Writes and preparation tools still refuse outside mock mode.
+Reads work in QA, staging and production with credentials. Without the sandbox-write opt-in below, writes and preparation tools refuse outside mock mode.
+
+## Write on a test tenant (optional, QA/staging only)
+
+Add the separate opt-in flag and dedicated tenant test credentials:
+
+```json
+{
+  "mcpServers": {
+    "venly-finance": {
+      "command": "npx",
+      "args": ["-y", "@venlyfinance/settlement-mcp"],
+      "env": {
+        "VENLY_ENV": "staging",
+        "VENLY_MCP_SANDBOX_WRITES": "true",
+        "VENLY_CLIENT_ID": "<dedicated test-tenant id>",
+        "VENLY_CLIENT_SECRET": "<dedicated test-tenant secret>"
+      }
+    }
+  }
+}
+```
+
+Allow-listed writes then execute against that QA/staging tenant. Sandbox writes run on Venly Finance QA/staging with test funds: stablecoin legs settle on Base Sepolia testnet (real on-chain testnet transactions), fiat rails are simulated, and no real money moves. Production always refuses, and `prepare_decision` plus `quote_x402_payment` stay mock-only.
 
 Put credentials in your user-level client config or your shell environment, not in a project file that gets committed. For example, in `~/.cursor/mcp.json` or Claude Desktop's config:
 
