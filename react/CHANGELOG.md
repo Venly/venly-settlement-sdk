@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.7.1 – unreleased
+## 0.7.2 – 2026-12-31
+
+- Updated the packaged AGENTS.md with the corrected x402 description and the opt-in MCP sandbox-write profile. No runtime change.
+
+## 0.7.1 – 2026-12-22
 
 - **The type declarations match SDK 0.9.** 0.7.0 was built against 0.8.2, so TypeScript
   saw the old payout, wallet and statement shapes and the send, balances and statements

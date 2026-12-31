@@ -1,11 +1,7 @@
 # Changelog
 
-## 0.12.1 – unreleased
+## 0.13.0 – 2026-12-31
 
-- Ready for the official MCP Registry as `io.github.Venly/settlement-mcp`: adds the
-  `mcpName` field the registry uses to verify npm ownership, and a `server.json`
-  describing the package, its stdio transport and its environment variables. No
-  runtime change.
 - **Opt-in sandbox-write profile.** Mock stays the default. With
   `VENLY_ENV=qa` or `staging`, `VENLY_MCP_SANDBOX_WRITES=true` and dedicated
   tenant test credentials, allow-listed writes execute against that QA/staging
@@ -15,6 +11,14 @@
   deduplicates require a caller-supplied `idempotencyKey` in this profile.
   Tool schemas are now loose objects, so credential-shaped or unexpected
   parameters refuse at the gate instead of being stripped by validation. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
+- Updated README, prompts and packaged skills to describe the opt-in sandbox-write profile and correct the x402 stub documentation.
+
+## 0.12.1 – 2026-12-22
+
+- Ready for the official MCP Registry as `io.github.Venly/settlement-mcp`: adds the
+  `mcpName` field the registry uses to verify npm ownership, and a `server.json`
+  describing the package, its stdio transport and its environment variables. No
+  runtime change.
 
 ## 0.12.0 – 2026-12-22
 

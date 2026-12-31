@@ -9,12 +9,12 @@
     "subfolder": "settlement-mcp"
   },
   "websiteUrl": "https://github.com/Venly/venly-settlement-sdk/tree/main/settlement-mcp",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@venlyfinance/settlement-mcp",
-      "version": "0.12.1",
+      "version": "0.13.0",
       "transport": {
         "type": "stdio"
       },

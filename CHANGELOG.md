@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1 - 2026-12-31
+
+### Documentation
+
+- Rewrote the README with installation, a mock-mode quickstart, separate staging guidance, MCP client setup and corrected x402 documentation.
+- Updated the packaged AGENTS.md with the opt-in MCP sandbox-write profile.
+
 ## 0.9.0 - 2026-12-22
 
 Read [Migrating to 0.9](docs/migrating-to-0.9.md) before upgrading.
