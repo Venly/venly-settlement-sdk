@@ -8,6 +8,27 @@ export const INSTRUCTIONS = `Venly Finance build advisor. This server is a build
 export const ENVIRONMENT_FLAG = "VENLY_ENV";
 export type VenlyEnvironment = "mock" | "qa" | "staging" | "production";
 
+/**
+ * The sandbox-write opt-in, deliberately separate from VENLY_ENV. Existing
+ * sessions run with VENLY_ENV=qa or staging for reads, so the environment
+ * alone must never arm writes. Only an operator who sets this flag to true
+ * (or 1) gets the sandbox-write profile, and only on qa or staging.
+ */
+export const SANDBOX_WRITES_FLAG = "VENLY_MCP_SANDBOX_WRITES";
+
+export function sandboxWritesEnabled(
+  env: Record<string, string | undefined>,
+): boolean {
+  const value = env[SANDBOX_WRITES_FLAG]?.trim().toLowerCase();
+  return value === "true" || value === "1";
+}
+
+/** Environments the sandbox-write profile may execute against. */
+export const SANDBOX_WRITE_ENVIRONMENTS: readonly VenlyEnvironment[] = [
+  "qa",
+  "staging",
+];
+
 export function resolveVenlyEnvironment(
   env: Record<string, string | undefined>,
 ): VenlyEnvironment {

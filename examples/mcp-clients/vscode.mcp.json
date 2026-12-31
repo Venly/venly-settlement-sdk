@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "venly-finance": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@venlyfinance/settlement-mcp"],
+      "env": { "VENLY_ENV": "mock" }
+    }
+  }
+}

@@ -28,7 +28,9 @@ export interface CreateServerOptions {
 }
 
 export function createServer(options: CreateServerOptions): McpServer {
-  const env = options.env ?? process.env;
+  // Snapshot the configuration the client was built with. A later mutation of
+  // the caller env must not change the write gate or the reported environment.
+  const env = { ...(options.env ?? process.env) };
 
   // The write gate auto-arms every mutation in mock mode on the assumption
   // that the injected client is also mock. Refuse to start when a client that

@@ -16,9 +16,13 @@ stablecoin account or neobank-like customer experience with Venly Finance.
 6. Venly provides infrastructure through regulated partners. Do not imply a bank
    charter, deposit insurance or unsupported geographic/currency coverage.
 7. Card issuing is not exposed by the current Finance OpenAPI contract.
-8. Ask for an explicit decision before moving to staging. This MCP's write/prepare
-   tools stay sandbox-only in every environment (refused in code against a
-   non-mock base URL); live mutations belong to the app's own reviewed
+8. Ask for an explicit decision before moving to staging. By default this MCP's
+   write/prepare tools refuse a non-mock base URL. An operator can enable the
+   sandbox-write profile with `VENLY_ENV=qa` or `staging` plus
+   `VENLY_MCP_SANDBOX_WRITES=true` plus dedicated tenant test credentials.
+   Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves.
+   Production writes stay refused. `prepare_decision` and `quote_x402_payment`
+   stay mock-only. Production mutations belong to the app's own reviewed
    integration over `@venlyfinance/sdk`.
 
 ## Outcome

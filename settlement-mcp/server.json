@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Venly/settlement-mcp",
   "title": "Venly Finance MCP",
-  "description": "Stablecoin settlement MCP for AI agents. Reads real data with credentials; writes are mock-only.",
+  "description": "Venly Finance settlement tools with mock writes by default and opt-in QA/staging writes.",
   "repository": {
     "url": "https://github.com/Venly/venly-settlement-sdk",
     "source": "github",
@@ -15,11 +15,43 @@
       "registryType": "npm",
       "identifier": "@venlyfinance/settlement-mcp",
       "version": "0.12.1",
-      "transport": { "type": "stdio" },
+      "transport": {
+        "type": "stdio"
+      },
       "environmentVariables": [
-        { "name": "VENLY_ENV", "description": "mock (default: no credentials, no network, writes run in the sandbox), staging or production (read tools only)", "isRequired": false, "format": "string", "default": "mock", "choices": ["mock", "staging", "production"] },
-        { "name": "VENLY_CLIENT_ID", "description": "Venly Finance OAuth client id, needed for reads outside mock mode", "isRequired": false, "format": "string" },
-        { "name": "VENLY_CLIENT_SECRET", "description": "Venly Finance OAuth client secret, needed for reads outside mock mode", "isRequired": false, "format": "string", "isSecret": true }
+        {
+          "name": "VENLY_ENV",
+          "description": "mock (default: no credentials, no network, writes run in the local sandbox), qa or staging (reads, plus writes only when VENLY_MCP_SANDBOX_WRITES=true), or production (read tools only)",
+          "isRequired": false,
+          "format": "string",
+          "default": "mock",
+          "choices": [
+            "mock",
+            "qa",
+            "staging",
+            "production"
+          ]
+        },
+        {
+          "name": "VENLY_MCP_SANDBOX_WRITES",
+          "description": "Set true or 1 to opt in to sandbox writes on qa or staging with dedicated tenant test credentials. Default off. Sandbox writes use test funds only; on QA, stablecoin legs settle on Base Sepolia testnet (observed); staging uses the test network configured for your tenant; fiat rails are simulated; no real money moves. Production writes stay refused.",
+          "isRequired": false,
+          "format": "string",
+          "default": "false"
+        },
+        {
+          "name": "VENLY_CLIENT_ID",
+          "description": "Venly Finance OAuth client id, needed for reads outside mock mode, and for sandbox writes on qa or staging.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "VENLY_CLIENT_SECRET",
+          "description": "Venly Finance OAuth client secret, needed for reads outside mock mode, and for sandbox writes on qa or staging.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": true
+        }
       ]
     }
   ]

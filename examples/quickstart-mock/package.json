@@ -1,0 +1,15 @@
+{
+  "name": "venly-quickstart-mock",
+  "private": true,
+  "type": "module",
+  "description": "Venly Finance SDK quickstart in mock mode: no credentials, no network.",
+  "scripts": {
+    "start": "node quickstart.mjs"
+  },
+  "dependencies": {
+    "@venlyfinance/sdk": "^0.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

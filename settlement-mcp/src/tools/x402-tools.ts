@@ -12,7 +12,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { refuseNonSandbox, type EnvLike } from "../safety.js";
+import { refuseWrite, type EnvLike } from "../safety.js";
 
 function jsonResult(data: unknown) {
   return {
@@ -36,6 +36,35 @@ const CHAIN_META: Record<string, { network: string; usdc: string }> = {
   },
 };
 
+const confirmField = z
+  .boolean()
+  .default(false)
+  .describe(
+    "No effect: retained for call-shape compatibility with the write tools. " +
+      "This quote tool stays mock-only and never executes a payment.",
+  );
+
+const quoteX402Shape = {
+  action: z
+    .string()
+    .describe("The settlement action being priced, e.g. 'stage_transfer' or 'reconcile'"),
+  amount: z.string().describe("Price as a decimal string, e.g. \"1.50\""),
+  asset: z.string().default("USDC").describe("Settlement asset symbol"),
+  chain: z
+    .enum(["base", "base-sepolia", "polygon"])
+    .default("base")
+    .describe("Settlement chain"),
+  payTo: z
+    .string()
+    .describe("Recipient address that would receive the machine payment"),
+  resource: z
+    .string()
+    .optional()
+    .describe("Optional resource/endpoint the payment unlocks"),
+  description: z.string().optional(),
+  confirm: confirmField,
+};
+
 export function registerX402Tools(server: McpServer, env: EnvLike): void {
   server.registerTool(
     "quote_x402_payment",
@@ -45,27 +74,10 @@ export function registerX402Tools(server: McpServer, env: EnvLike): void {
         "Return an HTTP-402-shaped quote (price, asset, payTo, chain) for a " +
         "settlement action on the x402 machine-to-machine rail. STUB: documents " +
         "the rail and returns a well-formed 402 PaymentRequirements object. It does " +
-        "NOT execute a payment, call a facilitator, or move funds. Production x402 " +
+        "NOT execute a payment, call a facilitator, or move funds. Mock sandbox only; " +
+        "the sandbox-write profile does not open this tool. Production x402 " +
         "settlement needs a facilitator decision and live rails.",
-      inputSchema: {
-        action: z
-          .string()
-          .describe("The settlement action being priced, e.g. 'stage_transfer' or 'reconcile'"),
-        amount: z.string().describe("Price as a decimal string, e.g. \"1.50\""),
-        asset: z.string().default("USDC").describe("Settlement asset symbol"),
-        chain: z
-          .enum(["base", "base-sepolia", "polygon"])
-          .default("base")
-          .describe("Settlement chain"),
-        payTo: z
-          .string()
-          .describe("Recipient address that would receive the machine payment"),
-        resource: z
-          .string()
-          .optional()
-          .describe("Optional resource/endpoint the payment unlocks"),
-        description: z.string().optional(),
-      },
+      inputSchema: z.looseObject(quoteX402Shape),
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -73,16 +85,16 @@ export function registerX402Tools(server: McpServer, env: EnvLike): void {
         openWorldHint: false,
       },
     },
-    async ({ action, amount, asset, chain, payTo, resource, description }) => {
-      // Prepare-class tool: same sandbox gate as every write. The quote is a
-      // stub either way, but a quote prepared against a non-mock target would
-      // invite the payment call that follows it - refuse at the boundary.
-      const refusal = refuseNonSandbox(
-        "quote_x402_payment",
-        { action, amount, asset, chain, payTo, resource, description },
-        env,
-      );
+    async (args) => {
+      // Prepare-class tool: same gate as every write, and mock-only, so the
+      // sandbox-write profile cannot open it. The quote is a stub either way,
+      // but a quote prepared against a non-mock target would invite the
+      // payment call that follows it - refuse at the boundary.
+      const refusal = refuseWrite("quote_x402_payment", args, env, {
+        allowedFields: Object.keys(quoteX402Shape),
+      });
       if (refusal) return refusal;
+      const { action, amount, asset, chain, payTo, resource, description } = args;
       const meta = CHAIN_META[chain] ?? CHAIN_META.base;
       const quote = {
         mode: "stub",

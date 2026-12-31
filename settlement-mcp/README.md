@@ -1,10 +1,12 @@
 # Venly Finance MCP
 
-**Every write/prepare tool in this MCP refuses any non-sandbox base URL and any
-credential-shaped parameter – enforced in code with a test per tool, not a
-policy note.** Reads work in every environment; mutations and preparation tools
-execute only against the mock sandbox (zero credentials, zero network). Live
-mutations belong to your own reviewed integration over `@venlyfinance/sdk`.
+**Mock is the default, and it is a real default: writes execute against local
+fixtures with zero credentials and zero network.** An operator can opt in to a
+sandbox-write profile that executes allow-listed writes against Venly Finance
+QA/staging with dedicated tenant test credentials. Production writes always
+refuse. Every write/prepare tool refuses any credential-shaped or unexpected
+parameter before building a request – enforced in code with a test per tool,
+not a policy note. Reads work in every environment.
 
 Build and operate international money-product experiences over the Venly Finance
 and Fundflow APIs. The server exposes atomic financial tools, contract-backed
@@ -61,6 +63,18 @@ Then select the `build_international_account` prompt or ask the agent to read:
 Mock mutations execute against SDK fixtures, are labelled `mode: "mock"`, use no
 credentials and make no network requests.
 
+### Client setup
+
+| Client | Setup |
+|---|---|
+| Claude Code | `claude mcp add --transport stdio venly-finance -e VENLY_ENV=mock -- npx -y @venlyfinance/settlement-mcp` |
+| Codex CLI | `codex mcp add venly-finance --env VENLY_ENV=mock -- npx -y @venlyfinance/settlement-mcp` |
+| Grok Build | `grok mcp add --transport stdio -e VENLY_ENV=mock venly-finance -- npx -y @venlyfinance/settlement-mcp`. The command configures the Grok terminal. The Agents Window uses mcp.json, so merge the same mcpServers entry used for Cursor.
+| Cursor, Claude Desktop, Gemini CLI, VS Code | Ready-made files and per-client steps: [examples/mcp-clients](../examples/mcp-clients/) |
+| ChatGPT (web) | Not supported directly: ChatGPT connects to remote MCP servers, and this server is local (stdio) |
+
+Listed in the official MCP Registry as `io.github.Venly/settlement-mcp`.
+
 ## Tool tiers
 
 ### 1. Read tools (always on)
@@ -91,7 +105,7 @@ matched vIBAN, the matched transactions, and one summed amount per currency
 (`totals`, never summed across currencies, with `mixedCurrency` set when more
 than one currency matched).
 
-### 2. Write tools (mock sandbox only)
+### 2. Write tools (mock by default, sandbox-write by opt-in)
 
 Builder writes: `create_party`, `create_account`,
 `create_virtual_bank_account`, `create_fiat_transfer`,
@@ -101,15 +115,17 @@ Operator writes: `approve_ramp_request`, `reject_ramp_request`. The legacy
 `stage_transfer` alias was removed in 0.4.0 as deprecated in 0.3.0; use
 `create_fiat_transfer` and its current OpenAPI field names.
 
-Each executes against the mock fixtures in mock mode, and refuses any
-non-sandbox base URL with a message stating the boundary. See the safety model
-below.
+Each executes against the mock fixtures in mock mode. Under the opt-in
+sandbox-write profile (see [Safety model](#safety-model-fail-closed-enforced-in-code))
+the same tools execute against QA/staging. Without that opt-in, a non-mock
+target refuses with a message stating the boundary.
 
 ### Payout tools (since 0.5.0)
 
 The payout surface of the finance contract, same tiering as above. Reads:
 `list_payouts`, `get_payout`, `list_payout_routes`, `list_payout_bank_accounts`.
-Writes (mock sandbox only, fail-closed like every write):
+Writes (fail-closed like every write; mock by default, QA/staging under the
+sandbox-write profile):
 `register_payout_bank_account`, `create_payout_route`,
 `prepare_payout_ownership_proof`, `complete_payout_ownership_proof`,
 `request_payout`.
@@ -133,26 +149,34 @@ Two authority models, deliberately distinct:
   state – KYC verifications, reconciliation matches, payout exceptions. The
   agent may only PREPARE; the checker's click in the console is the only
   mutation.
-- **Delegated payment authority** governs the x402 flow below – the payer's
-  own pre-authorized quote-and-pay call, scoped like an API key, on the
-  payer's own account. The agent executes its principal's own spend; it never
-  judges anyone else's state.
+- **Delegated payment authority** is the model behind the x402 rail below –
+  the payer's own pre-authorized spend, on the payer's own account, where the
+  agent acts for its principal and never judges anyone else's state. In this
+  server, the x402 tool only returns a stub quote; it executes no payment.
 
 ### 3. x402 tools (the agent-payment rail)
 
-`quote_x402_payment` returns an HTTP-402-shaped quote (price, asset, payTo,
-chain) for a settlement action, following the x402 `PaymentRequirements`
-model. The quote itself moves nothing and calls no facilitator; in the mock
-sandbox the full agent-payment flow then RUNS end to end:
+`quote_x402_payment` returns an HTTP-402-shaped JSON stub for a settlement
+action, following the x402 `PaymentRequirements` model. Its `accepts` list
+gives the amount (`maxAmountRequired`), `asset`, `payTo` and `network`.
+It moves nothing and calls no facilitator. It is a stub (`mode: "stub"`) and returns no quote reference.
+
+Treat any later transfer as a separate simulation: a mock transfer can carry a reference the
+caller chooses in `merchantReference`, but that does not pay the stub quote.
+Event and ledger inspection (`simulations.events`, `simulations.ledger.verify()`) are SDK mock controls, not MCP tools.
+
+The current `agent-payment` blueprint from `get_journey_blueprint` still
+describes a quote-and-pay sequence and asks for a quoted reference in
+`merchantReference`. The stub has no such reference. Use the
+[x402 quote walkthrough](skills/x402-quote-walkthrough.md) instead.
+
+Expected results:
 
 ```text
-1. quote_x402_payment            -> the payment_required envelope
-2. create_fiat_transfer          -> carry the quote's reference in
-   (or create_crypto_transfer)      merchantReference
-3. list_transfers / activity UI  -> the transfer renders like ANY transfer
-4. simulations.events / console  -> the event trail attributes the session
-5. simulations.ledger.verify()   -> the books still balance; the debit is
-                                    visible on the payer's balance
+list_accounts                         -> count: 7 seeded accounts
+create_party with VENLY_ENV=staging   -> refused without VENLY_MCP_SANDBOX_WRITES=true;
+                                         executes on the staging test tenant with it
+quote_x402_payment                    -> mode: "stub", no funds move, mock-only
 ```
 
 No agent badge on the activity row **by design** – the ledger contract has no
@@ -169,8 +193,8 @@ to `components.json`, then `npx shadcn@latest add @venlyfinance/receive`. The MC
 what a registry cannot:
 
 - `get_journey_blueprint` – screen inventory and required states for seventeen
-  money-product journeys (including `agent-payment`, the runnable x402
-  sequence above), plus a machine-readable `runtime_contract` containing
+  money-product journeys (including `agent-payment`, which needs the
+  x402 caveat above), plus a machine-readable `runtime_contract` containing
   exact package versions, qualified hooks, provider setup, forbidden patterns,
   install commands and completion checks.
 - `verify_runtime_contract` – deterministic runtime-contract checks over supplied
@@ -224,21 +248,51 @@ the line above.
 
 ## Safety model (fail closed, enforced in code)
 
-Every write/prepare tool refuses, before validation and before any client
-access:
+Three execution planes, one gate (`src/safety.ts`):
 
-1. **any non-mock base URL** – a session resolving to `VENLY_ENV=qa`, `staging`
-   or `production`, or carrying a base-URL override, is refused with a message
-   stating the sandbox boundary. There is no arming flag and no confirm
-   combination that opens a live write from this server.
-2. **any credential-shaped parameter** – argument keys that name a secret, API
-   key, token, password or private key, and argument values shaped like one
-   (Bearer header, JWT, prefixed API key, PEM block), are refused outright.
-   Credentials never belong in tool arguments; the sandbox needs none.
+1. **Mock (default).** `VENLY_ENV=mock` or unset. Writes execute against
+   local fixtures. Zero credentials, zero network.
+2. **Sandbox-write (opt-in).** `VENLY_ENV=qa` or `staging`, plus
+   `VENLY_MCP_SANDBOX_WRITES=true`, plus dedicated tenant test credentials
+   in `VENLY_CLIENT_ID` / `VENLY_CLIENT_SECRET`. Allow-listed writes then
+   execute against that QA/staging tenant. The flag is separate from
+   `VENLY_ENV` on purpose: existing sessions already run with `VENLY_ENV=qa`
+   or `staging` for reads, and the environment alone never arms a write.
+3. **Everything else.** Reads only. Production writes refuse with or
+   without the flag, and `prepare_decision` plus `quote_x402_payment` stay
+   mock-only on every plane.
 
-Both rules are proven per tool by `test/sandbox-boundary.test.ts`, alongside an
-end-to-end mock-session test as the positive control. Reads are unaffected:
-staging/production credentials enable the read tier only.
+Sandbox writes use test funds only; on QA, stablecoin legs settle on Base
+Sepolia testnet (observed); staging uses the test network configured for
+your tenant; fiat rails are simulated; no real money moves. Enable
+the profile only on a tenant and rails the service owners confirmed are
+test-only.
+
+Every write/prepare tool refuses, before any client access:
+
+1. **any credential-shaped parameter** – argument keys that name a secret,
+   API key, token, password or private key at any depth, and argument values
+   shaped like one (Bearer header, JWT, prefixed API key, PEM block), are
+   refused outright. Credentials never belong in tool arguments.
+2. **any unexpected parameter** – tool schemas are loose objects, so a field
+   the tool does not document reaches the gate and refuses, instead of being
+   stripped by schema validation and silently dropped.
+3. **any base-URL override** – `VENLY_FINANCE_BASE_URL`,
+   `VENLY_FUNDFLOW_BASE_URL` or `VENLY_TOKEN_URL` set refuses writes on
+   every plane. The sandbox-write profile pins the QA/staging destinations;
+   an ambiguous target is refused rather than guessed at.
+4. **a missing idempotencyKey, in the sandbox-write profile only** – writes
+   the API deduplicates (`create_virtual_bank_account`,
+   `create_fiat_transfer`, `create_crypto_transfer`,
+   `create_payment_session`, `request_payout`) require a caller-supplied
+   key. Supply one stable key per instruction and reuse it on every retry,
+   so a retry after a lost response returns the original record. Mock keeps
+   minting a key when the caller omits one.
+
+The default plane is proven per tool by `test/sandbox-boundary.test.ts` and
+the sandbox-write profile per tool by `test/sandbox-write-profile.test.ts`.
+Every mutation result reports the environment that executed in its `mode`
+and `environment` fields (`mock`, `qa` or `staging`). Reads are unaffected.
 
 Other invariants:
 
@@ -278,9 +332,10 @@ Or from a clone:
 node dist/index.js
 ```
 
-The server speaks MCP over stdio. On start it logs to stderr whether
-write/prepare tools execute (mock) or refuse (any non-sandbox target) in this
-environment (stdout is the MCP channel, no credentials are logged).
+The server speaks MCP over stdio. On start it logs to stderr which plane
+write/prepare tools run on in this environment: mock fixtures, the opted-in
+sandbox-write profile, or refusal (stdout is the MCP channel, no credentials
+are logged).
 
 MCP client config example:
 
@@ -307,18 +362,47 @@ Override via env:
 
 | Env var | Default (staging) |
 |---|---|
-| `VENLY_ENV` | Defaults to `mock` (since 0.3.0): an unconfigured server never points at real infrastructure. Set `staging` or `production` explicitly |
-| `VENLY_FINANCE_BASE_URL` | `https://api-staging.venlyfinance.com/v1` |
-| `VENLY_FUNDFLOW_BASE_URL` | `https://api-fundflow-staging.venly.io` |
+| `VENLY_ENV` | Defaults to `mock` (since 0.3.0): an unconfigured server never points at real infrastructure. Set `qa`, `staging` or `production` explicitly |
+| `VENLY_MCP_SANDBOX_WRITES` | unset: sandbox writes off. Set `true` with `VENLY_ENV=qa` or `staging` and dedicated tenant test credentials to enable the sandbox-write profile. Never enables production |
+| `VENLY_FINANCE_BASE_URL` | `https://api-staging.venlyfinance.com/v1` (setting any base-URL override refuses writes) |
+| `VENLY_FUNDFLOW_BASE_URL` | `https://api-fundflow-staging.venly.io` (setting any base-URL override refuses writes) |
 | `VENLY_TOKEN_URL` | `https://login-staging.venly.io/auth/realms/VenlyFinance/protocol/openid-connect/token` (staging; use `login.venly.io` for production) |
-| `VENLY_CLIENT_ID` | unset (reads need it outside mock) |
+| `VENLY_CLIENT_ID` | unset (reads need it outside mock; the sandbox-write profile needs it too) |
 | `VENLY_CLIENT_SECRET` | unset |
 
-Credentials enable the read tier only: write/prepare tools refuse any non-mock
-base URL regardless of credentials or `confirm`.
+Without `VENLY_MCP_SANDBOX_WRITES=true`, credentials enable the read tier
+only: write/prepare tools refuse any non-mock base URL regardless of
+credentials or `confirm`. With the flag on QA or staging, allow-listed
+writes execute against that test tenant (see the safety model above).
+
+Sandbox-write config, for a client that reads `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "venly-finance": {
+      "command": "npx",
+      "args": ["-y", "@venlyfinance/settlement-mcp"],
+      "env": {
+        "VENLY_ENV": "staging",
+        "VENLY_MCP_SANDBOX_WRITES": "true",
+        "VENLY_CLIENT_ID": "<dedicated test-tenant id>",
+        "VENLY_CLIENT_SECRET": "<dedicated test-tenant secret>"
+      }
+    }
+  }
+}
+```
+
+Use dedicated tenant test credentials, never production credentials.
+Sandbox writes use test funds only; on QA, stablecoin legs settle on Base
+Sepolia testnet (observed); staging uses the test network configured for
+your tenant; fiat rails are simulated; no real money moves.
 
 Fundflow also exposes a QA sandbox (`https://api-fundflow-qa.venly.io`). If your
-tenant uses different endpoints, override them via the env vars above.
+tenant uses different endpoints, override them via the env vars above for
+reads. Writes refuse while any override is set, because the sandbox-write
+profile pins the QA/staging destinations.
 
 ## Safe staging smoke
 
@@ -337,24 +421,27 @@ with the sandbox-boundary message – the write guarantee observed from the
 outside. Output contains counts and status only – not party/account payloads,
 credentials, or tokens.
 
-## Live writes: not from this server
+## Production writes: not from this server
 
-There is no way to execute a staging or production mutation through this MCP –
-no flag, no confirm argument, no credential set opens one. That is the point:
-an agent session holding this server can prepare, simulate and read, and the
-blast radius of anything it does wrong is a local fixture store. When your app
-is ready for live mutations, implement them in your own reviewed integration
-over [`@venlyfinance/sdk`](../), behind your own review-and-confirm ceremony.
+There is no way to execute a production mutation through this MCP – no flag,
+no confirm argument, no credential set opens one. Sandbox writes reach
+QA/staging test tenants only, under the opt-in profile above. When your app
+is ready for production mutations, implement them in your own reviewed
+integration over [`@venlyfinance/sdk`](../), behind your own review-and-confirm
+ceremony.
 
 ## x402 position
 
 The machine-to-machine agent-payments rail is consolidating on x402 (Cloudflare
-plus the Coinbase x402 Foundation; MCP tools return HTTP 402). Venly's stance,
+plus the Coinbase x402 Foundation). Venly's stance,
 in the two authority models above: business-judgment decisions stay
 maker/checker (the agent prepares, the human's click is the mutation), while
 x402 is delegated payment authority – the payer's own pre-authorized spend.
-This ship makes the quote-and-pay sequence runnable in the mock sandbox and
-documents it as the `agent-payment` journey blueprint. It does not ship a
+In the mock sandbox, `quote_x402_payment` returns an HTTP-402-shaped JSON
+stub (`mode: "stub"`). It returns no quote reference, executes no payment and
+moves no funds. The `agent-payment` journey blueprint still describes an
+earlier quote-and-pay sequence that this tool does not support; see
+[x402 tools](#3-x402-tools-the-agent-payment-rail). This server does not ship a
 production x402 settlement engine; that needs a facilitator decision and live
 rails, and per the sandbox boundary it would live in your own integration,
 not this server.
@@ -383,7 +470,7 @@ settlement-mcp/
     server.ts             createServer(client, env), registers all tiers
     constants.ts
     types.ts              Generated SDK aliases + MCP-owned compatibility types
-    safety.ts             the sandbox boundary (refuses non-sandbox base URLs and credential-shaped params)
+    safety.ts             the write gate (mock default, opt-in sandbox-write profile, refusal rules)
     reconcile.ts          pure reconciliation logic
     resources.ts          capability, safety and workflow resources
     prompts.ts            build_international_account prompt
@@ -394,8 +481,8 @@ settlement-mcp/
       sdk-client.ts       Adapter over @venlyfinance/sdk
     tools/
       read-tools.ts       tier 1
-      write-tools.ts      tier 2 (fail closed)
-      x402-tools.ts       tier 3 (quote + sandbox settle; live settlement stays outside this server)
+      write-tools.ts      tier 2 (gated per tool; sandbox-write allow-list)
+      x402-tools.ts       tier 3 (stub quote only; executes no payment and moves no funds)
   skills/
     reconcile-by-reference-code.md
     four-eyes-approval.md
@@ -407,7 +494,9 @@ settlement-mcp/
   test/
     helpers.ts            in-memory MCP harness + mock client
     read-tools.test.ts
-    write-tools.test.ts   includes the critical fail-closed test
+    write-tools.test.ts   mock executions and wire shapes
+    sandbox-boundary.test.ts  the default plane, refused per tool
+    sandbox-write-profile.test.ts  the opt-in profile, per tool
     reconcile.test.ts
     x402.test.ts
 ```
