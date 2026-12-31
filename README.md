@@ -1,20 +1,139 @@
-# Venly Finance TypeScript SDK
+# Venly Finance SDK and MCP
 
-TypeScript SDK for the [Venly Finance](https://docs.venlyfinance.com) and Fundflow APIs. Types and the operation table are generated from the [published API contract](docs/contract.md); the runtime layer is hand-written and has **zero runtime dependencies** (Node ≥ 20, or any environment with `fetch` and `crypto`).
+Build stablecoin and fiat money flows on [Venly Finance](https://docs.venlyfinance.com): customer accounts and wallets, virtual bank accounts (EUR SEPA; USD ACH/WIRE/RTP/SWIFT where enabled for your company), transfers, pay-ins, third-party payouts to bank accounts, webhooks, and Fundflow on/off-ramps. Use the TypeScript SDK from your backend, or connect the Venly Finance MCP to a coding agent such as Claude, Codex, Cursor, Gemini or Grok and build in a sandbox first.
 
-> MIT licensed. See the [CHANGELOG](CHANGELOG.md) for the current version and what each release added. Coming from 0.8 or earlier? Read [Migrating to 0.9](docs/migrating-to-0.9.md) first: it fixes calls that lost the ID of what they created.
+[![npm sdk](https://img.shields.io/npm/v/@venlyfinance/sdk?label=%40venlyfinance%2Fsdk)](https://www.npmjs.com/package/@venlyfinance/sdk)
+[![npm mcp](https://img.shields.io/npm/v/@venlyfinance/settlement-mcp?label=%40venlyfinance%2Fsettlement-mcp)](https://www.npmjs.com/package/@venlyfinance/settlement-mcp)
+[![ci](https://github.com/Venly/venly-settlement-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/Venly/venly-settlement-sdk/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/Venly/venly-settlement-sdk)](LICENSE)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-io.github.Venly%2Fsettlement--mcp-blue)](https://registry.modelcontextprotocol.io/v0/servers/io.github.Venly%2Fsettlement-mcp/versions/latest)
 
-Building with a coding agent? Start from [AGENTS.md](AGENTS.md).
+**Try it without signing up.** Mock mode is a stateful simulation of the documented API lifecycle. It needs no credentials and makes no network calls.
+
+## Quickstart: first payment in under a minute (mock mode)
+
+Needs Node 20 or newer.
+
+```bash
+mkdir venly-quickstart && cd venly-quickstart
+npm init -y && npm pkg set type=module
+npm install @venlyfinance/sdk
+curl -fsSLO https://raw.githubusercontent.com/Venly/venly-settlement-sdk/main/examples/quickstart-mock/quickstart.mjs
+# or, from a checkout of this repository: cp /path/to/venly-settlement-sdk/examples/quickstart-mock/quickstart.mjs .
+node quickstart.mjs
+```
+
+The script creates a customer, plays the verification step, gives the customer a EUR IBAN, funds it with a simulated incoming bank transfer, sends 25 EUR to another account and follows the transfer to `COMPLETED`. It prints each step. The full source is in [`examples/quickstart-mock`](examples/quickstart-mock/).
+
+The same flow in code:
+
+```ts
+import { VenlyFinanceClient, transferState } from "@venlyfinance/sdk";
+
+const venly = new VenlyFinanceClient({ environment: "mock" });
+
+// 1. Onboard a customer and open an account (its wallet is created with it)
+const party = await venly.parties.create({ partyType: "INDIVIDUAL", firstName: "Ada", lastName: "Lovelace" });
+const account = await venly.accounts.create({ externalId: "customer-42", chain: "BASE", partyId: party.id });
+
+// 2. Verification: live, Venly verifies the account. In mock mode you play that step.
+venly.mock!.advanceVerification(account.id!);
+
+// 3. Give the account a EUR IBAN. Its target asset is what incoming EUR turns into.
+const iban = await venly.virtualBankAccounts.create(account.id!, {
+  name: "EUR receipts", inCurrency: "EUR", targetCryptocurrency: "EURC",
+  idempotencyKey: crypto.randomUUID(),
+});
+
+// 4. Fund it the way money really arrives: a credit lands on the IBAN
+venly.mock!.simulations.inbound.credit(iban.id!, 500); // -> 500 EURC available
+
+// 5. Send 25 EUR to another account, then follow it to COMPLETED
+const accounts = await venly.accounts.list();
+const receiver = accounts.items.find((a) => a.name === "Acme – Treasury")!;
+const transfer = await venly.transfers.createFiat(account.id!, {
+  receiverAccountId: receiver.id!, currency: "EUR", amount: 25,
+  idempotencyKey: crypto.randomUUID(),
+});
+transferState(transfer);            // { phase: "pending", ... }
+venly.mock!.advanceTransfer(transfer.id!);
+transferState(await venly.transfers.get(account.id!, transfer.id!)); // { phase: "succeeded", ... }
+```
+
+This flow is mock-only. The `venly.mock` calls play steps that Venly or the bank performs live, and "Acme – Treasury" is a seeded mock account. Do not run the mock script against staging. Write a separate staging integration: create the client with `environment: "staging"` plus `clientId`/`clientSecret`, wait for Venly to verify the account before creating its IBAN, fund it with the funding method Venly confirms for your staging tenant, send to a receiver account that exists in your tenant, and poll `transfers.get` until the status is final. Start with reads, for example `accounts.list()`, to confirm the credentials work. Staging credentials come from Venly Finance: https://venlyfinance.com/contact.
+
+## Use it from an AI agent (MCP)
+
+`@venlyfinance/settlement-mcp` is the Venly Finance MCP server. It runs locally over stdio and starts in mock mode by default, so an agent can build and test without credentials.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport stdio venly-finance -e VENLY_ENV=mock -- npx -y @venlyfinance/settlement-mcp
+```
+
+**Codex CLI**
+
+```bash
+codex mcp add venly-finance --env VENLY_ENV=mock -- npx -y @venlyfinance/settlement-mcp
+```
+
+**Grok Build**
+
+```bash
+grok mcp add --transport stdio -e VENLY_ENV=mock venly-finance -- npx -y @venlyfinance/settlement-mcp
+```
+
+The command configures the Grok terminal. The Agents Window uses mcp.json, so merge the same mcpServers entry used for Cursor.
+
+**Cursor** (`.cursor/mcp.json` in a project, or `~/.cursor/mcp.json`), **Claude Desktop**, **Gemini CLI** (`~/.gemini/settings.json`) and other clients that read `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "venly-finance": {
+      "command": "npx",
+      "args": ["-y", "@venlyfinance/settlement-mcp"],
+      "env": { "VENLY_ENV": "mock" }
+    }
+  }
+}
+```
+
+**VS Code** (GitHub Copilot agent mode) uses a different shape, with a top-level `servers` object: see [`examples/mcp-clients/vscode.mcp.json`](examples/mcp-clients/vscode.mcp.json).
+
+**ChatGPT** on the web connects to remote MCP servers, not local ones, so this stdio server cannot be added there directly today. OpenAI documents Secure MCP Tunnel as a bridge to a private server; Venly does not host a remote MCP server. Coding agents without MCP can use the SDK through npm and [AGENTS.md](AGENTS.md).
+
+Then ask the agent to use the `build_international_account` prompt, or to read `venly://capabilities` and `venly://safety`. To check the connection, ask it to list the accounts: in mock mode it returns 7 seeded accounts, such as "Acme – Main EUR".
+
+The MCP ships workflow skills in [`settlement-mcp/skills/`](settlement-mcp/skills/): building an international account, stage-and-confirm transfers, reconciliation by reference code, four-eyes approval, payment sessions, the x402 quote stub walkthrough, and moving from mock to staging. Point your agent at one, for example "Read settlement-mcp/skills/stage-and-confirm-transfer.md and follow it in mock mode."
+
+What the MCP does, and does not do:
+
+- **Reads** work in mock, staging and production. Staging and production reads need `VENLY_CLIENT_ID` and `VENLY_CLIENT_SECRET`.
+- **Writes and preparation tools run only in the mock sandbox.** Outside mock they refuse, whatever credentials are set. Live money movement belongs in your own reviewed integration over `@venlyfinance/sdk`.
+- It is listed in the official MCP Registry as [`io.github.Venly/settlement-mcp`](https://registry.modelcontextprotocol.io/v0/servers/io.github.Venly%2Fsettlement-mcp/versions/latest).
+
+Client-by-client setup and ready-made config files: [`examples/mcp-clients`](examples/mcp-clients/). Full tool list and safety model: [settlement-mcp/README.md](settlement-mcp/README.md).
+
+## Install the SDK
+
+```bash
+npm install @venlyfinance/sdk
+```
+
+Node 20 or newer, or any runtime with `fetch` and `crypto`. Zero runtime dependencies. ESM and CommonJS.
 
 ## Packages in this repository
 
 | Package | What it is |
 |---|---|
-| [`@venlyfinance/sdk`](.) (root) | The TypeScript SDK: typed client for every Finance + Fundflow operation |
+| [`@venlyfinance/sdk`](.) (root) | The TypeScript SDK: typed methods for the Finance operations and the main Fundflow operations; Fundflow company and user administration is reachable through the raw `request()` escape hatch |
 | [`@venlyfinance/settlement-mcp`](settlement-mcp/) | Venly Finance MCP: SDK-backed tools, runtime-contract blueprints and deterministic review/verify gates for building international money experiences. Mock-first; live writes fail closed. |
 | [`@venlyfinance/react`](react/) | Headless React layer: provider, TanStack Query hooks, and flow state machines for staged transfers, four-eyes approval, and ramp lifecycles |
 | [`@venlyfinance/ui`](ui/) | Copy-owned UI kit: design tokens (the white-label contract) plus components encoding fintech density, money typography, and state-legibility rules. Not npm-published |
 | [`examples/mock-bank`](examples/mock-bank/) | Runnable example assembling the two: a full account experience in mock mode – fake data, zero credentials. `npm install && npm run dev` |
+
 
 ## Build an international account experience with an AI agent
 
@@ -28,9 +147,9 @@ composition in generated apps.
 
 The product boundary is deliberate: Venly supplies financial infrastructure through
 regulated partners. Creating a party does not complete KYC/KYB; the current public
-contract documents EUR/SEPA virtual bank accounts and does not expose card issuing.
+contract documents virtual bank accounts for EUR (SEPA) and USD (ACH/WIRE/RTP/SWIFT; USD needs the tenant onboarded for the USD lane with an approved KYB) and does not expose card issuing. The MCP's `create_virtual_bank_account` tool creates EUR accounts only.
 
-See the [Venly Finance MCP quickstart](settlement-mcp/README.md#try-the-builder-in-mock-mode).
+See [Use it from an AI agent](#use-it-from-an-ai-agent-mcp) above and the [Venly Finance MCP README](settlement-mcp/README.md#try-the-builder-in-mock-mode).
 
 ## What the SDK handles for you
 
@@ -45,7 +164,8 @@ See the [Venly Finance MCP quickstart](settlement-mcp/README.md#try-the-builder-
 | Tenants | `tenantId` for credentials that cover several tenants; `accountIds` to bind a client to one customer's accounts. |
 | Pagination | `list()` returns `{items, pagination}`; `iterate()` walks all pages as an async iterator. |
 
-## Try it in 0 minutes (mock mode)
+
+## Mock mode in depth
 
 No signup, no credentials, no network. Mock mode is a **stateful, spec-validated
 simulation of the documented lifecycle**: creates mint real ids and read back,
@@ -93,11 +213,14 @@ response envelopes and loading states can be exercised without network calls.
 Paginated SDK results include `resultPresent`; it is `false` when a response
 omits `result`, which lets applications distinguish malformed data from a
 genuine empty list.
-Ready for real calls? Change `environment` to `"staging"` and add
-`clientId`/`clientSecret` - nothing else changes, and the same options object
-type-checks in all three environments.
+The blocks above are mock mode. The `venly.mock` controls exist only there: on a staging or
+production client, `venly.mock` is undefined. For staging, see "Going live" below and start
+with a read such as `accounts.list()`.
 
-## Quickstart
+
+## Going live, and common flows
+
+Start with a read, to confirm the credentials and environment:
 
 ```ts
 import { VenlyFinanceClient } from "@venlyfinance/sdk";
@@ -108,43 +231,20 @@ const venly = new VenlyFinanceClient({
   environment: "staging", // or "production" (default)
 });
 
-// Onboard a party, open an account (its wallet is auto-provisioned), assign an IBAN
-const party = await venly.parties.create({
-  partyType: "INDIVIDUAL",
-  firstName: "Ada",
-  lastName: "Lovelace",
-});
-
-const account = await venly.accounts.create({
-  externalId: "customer-42",
-  chain: "BASE",
-  partyId: party.id,
-});
-
-const wallets = await venly.wallets.list(account.id!);
-
-// vIBANs require a KYC-VERIFIED account. Live, a Venly admin verifies it;
-// in mock mode play the operator: venly.mock?.advanceVerification(account.id!)
-const iban = await venly.virtualBankAccounts.create(account.id!, {
-  name: "EUR Payouts",
-  inCurrency: "EUR",
-  targetCryptocurrency: "USDC",
-  idempotencyKey: crypto.randomUUID(),
-});
-
-// A new mock account holds nothing, exactly as in production. Fund it the way
-// money really arrives: a credit lands on the vIBAN and converts to the
-// account's target asset.
-// The credit converts to this vIBAN's targetCryptocurrency, so it lands as USDC
-// and funds USDC-denominated sends. To fund EUR sends, create a vIBAN with
-// targetCryptocurrency: "EURC" - the asset you fund is the asset you can spend.
-venly.mock!.simulations.inbound.credit(iban.id!, 500);   // -> 500 USDC available
-
-// Transfers now debit for real: a PENDING transfer reserves against `available`,
-// settling moves it out of `total`, and an over-balance send is refused with
-// 402 insufficient-funds instead of silently succeeding.
-// simulations.ledger.verify() asserts the books balance at any point.
+const accounts = await venly.accounts.list();
+console.log(accounts.items.length);
 ```
+
+Writes in staging create real staging records. The payment flow is the same as the mock quickstart, with the mock-only steps left out:
+
+- Onboard a party and open an account. Creating a party starts KYC/KYB; it does not complete it.
+- A virtual bank account requires a KYC-VERIFIED account. Live, Venly verifies it.
+- A new account holds nothing. Fund it with the funding method Venly confirms for your staging tenant.
+- Send to a receiver account that exists in your tenant, then poll `transfers.get` until the status is final.
+
+Staging credentials come from Venly Finance: https://venlyfinance.com/contact.
+
+Each of the following card and payout excerpts needs its own `account` and, for payouts, `party`. Use an existing party and its verified account, or a seeded mock account. Nothing is declared for these excerpts by the staging read above.
 
 ### Card settlement lifecycle
 

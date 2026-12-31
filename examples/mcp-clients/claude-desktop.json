@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "venly-finance": {
+      "command": "npx",
+      "args": ["-y", "@venlyfinance/settlement-mcp"],
+      "env": { "VENLY_ENV": "mock" }
+    }
+  }
+}

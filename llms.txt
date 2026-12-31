@@ -1,0 +1,45 @@
+# Venly Finance SDK and MCP
+
+> TypeScript SDK and MCP server for the Venly Finance and Fundflow APIs: customer accounts and wallets, virtual bank accounts (EUR SEPA; USD ACH/WIRE/RTP/SWIFT where enabled for your company), transfers, pay-ins, third-party payouts to bank accounts, webhooks, and Fundflow on/off-ramps. Mock mode runs with no credentials and no network.
+
+Packages (npm):
+
+- `@venlyfinance/sdk`: typed client for the Finance and Fundflow APIs. `npm install @venlyfinance/sdk`
+- `@venlyfinance/settlement-mcp`: Venly Finance MCP server, stdio, mock mode by default. `npx -y @venlyfinance/settlement-mcp`. Official MCP Registry name: `io.github.Venly/settlement-mcp`
+- `@venlyfinance/react`: headless React provider, TanStack Query hooks and flow state machines
+- UI kit: copy-owned components delivered through the shadcn registry (not on npm)
+
+Boundaries:
+
+- The MCP reads in mock, staging and production. Its writes and preparation tools run only in mock mode and refuse elsewhere.
+- Creating a party starts KYC/KYB; it does not complete it.
+- x402: `quote_x402_payment` returns a stub HTTP 402 quote (`mode: "stub"`). It returns no quote reference and does not execute a payment, call a facilitator or move funds, in mock mode or otherwise. The current `agent-payment` blueprint still describes a quote-and-pay sequence; follow the x402 quote walkthrough linked below instead.
+- The MCP has no tool that verifies an account. A newly created account stays unverified until Venly verifies it, and an unverified account cannot get a virtual bank account.
+
+## Docs
+
+- [README](https://github.com/Venly/venly-settlement-sdk/blob/main/README.md): quickstart, install, SDK reference
+- [AGENTS.md](https://github.com/Venly/venly-settlement-sdk/blob/main/AGENTS.md): composition rules for coding agents building money-product screens on @venlyfinance/react. Start here for the SDK and MCP: the README and this file
+- [Venly Finance MCP README](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/README.md): tools, resources, prompts, safety model
+- [React README](https://github.com/Venly/venly-settlement-sdk/blob/main/react/README.md)
+- [UI kit README](https://github.com/Venly/venly-settlement-sdk/blob/main/ui/README.md)
+- [How the contract becomes the SDK](https://github.com/Venly/venly-settlement-sdk/blob/main/docs/contract.md)
+- [Migrating to 0.9](https://github.com/Venly/venly-settlement-sdk/blob/main/docs/migrating-to-0.9.md)
+- [Changelog](https://github.com/Venly/venly-settlement-sdk/blob/main/CHANGELOG.md)
+- [Venly Finance API reference](https://docs.venlyfinance.com)
+
+## Examples
+
+- [Quickstart in mock mode](https://github.com/Venly/venly-settlement-sdk/tree/main/examples/quickstart-mock): first payment end to end, no credentials
+- [MCP client configs](https://github.com/Venly/venly-settlement-sdk/tree/main/examples/mcp-clients): Claude Code, Claude Desktop, Codex CLI, Cursor, Gemini CLI, Grok Build, VS Code
+- [Mock Bank](https://github.com/Venly/venly-settlement-sdk/tree/main/examples/mock-bank): full account experience on React and the UI kit, mock mode
+
+## MCP skills
+
+- [build-international-account](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/build-international-account.md)
+- [stage-and-confirm-transfer](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/stage-and-confirm-transfer.md)
+- [reconcile-by-reference-code](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/reconcile-by-reference-code.md)
+- [four-eyes-approval](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/four-eyes-approval.md)
+- [payment-session-lifecycle](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/payment-session-lifecycle.md)
+- [x402-quote-walkthrough](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/x402-quote-walkthrough.md): inspect the stub quote; ends without making a payment
+- [mock-to-staging](https://github.com/Venly/venly-settlement-sdk/blob/main/settlement-mcp/skills/mock-to-staging.md)

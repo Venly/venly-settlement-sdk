@@ -61,6 +61,18 @@ Then select the `build_international_account` prompt or ask the agent to read:
 Mock mutations execute against SDK fixtures, are labelled `mode: "mock"`, use no
 credentials and make no network requests.
 
+### Client setup
+
+| Client | Setup |
+|---|---|
+| Claude Code | `claude mcp add --transport stdio venly-finance -e VENLY_ENV=mock -- npx -y @venlyfinance/settlement-mcp` |
+| Codex CLI | `codex mcp add venly-finance --env VENLY_ENV=mock -- npx -y @venlyfinance/settlement-mcp` |
+| Grok Build | `grok mcp add --transport stdio -e VENLY_ENV=mock venly-finance -- npx -y @venlyfinance/settlement-mcp`. The command configures the Grok terminal. The Agents Window uses mcp.json, so merge the same mcpServers entry used for Cursor.
+| Cursor, Claude Desktop, Gemini CLI, VS Code | Ready-made files and per-client steps: [examples/mcp-clients](../examples/mcp-clients/) |
+| ChatGPT (web) | Not supported directly: ChatGPT connects to remote MCP servers, and this server is local (stdio) |
+
+Listed in the official MCP Registry as `io.github.Venly/settlement-mcp`.
+
 ## Tool tiers
 
 ### 1. Read tools (always on)
@@ -133,26 +145,33 @@ Two authority models, deliberately distinct:
   state – KYC verifications, reconciliation matches, payout exceptions. The
   agent may only PREPARE; the checker's click in the console is the only
   mutation.
-- **Delegated payment authority** governs the x402 flow below – the payer's
-  own pre-authorized quote-and-pay call, scoped like an API key, on the
-  payer's own account. The agent executes its principal's own spend; it never
-  judges anyone else's state.
+- **Delegated payment authority** is the model behind the x402 rail below –
+  the payer's own pre-authorized spend, on the payer's own account, where the
+  agent acts for its principal and never judges anyone else's state. In this
+  server, the x402 tool only returns a stub quote; it executes no payment.
 
 ### 3. x402 tools (the agent-payment rail)
 
-`quote_x402_payment` returns an HTTP-402-shaped quote (price, asset, payTo,
-chain) for a settlement action, following the x402 `PaymentRequirements`
-model. The quote itself moves nothing and calls no facilitator; in the mock
-sandbox the full agent-payment flow then RUNS end to end:
+`quote_x402_payment` returns an HTTP-402-shaped JSON stub for a settlement
+action, following the x402 `PaymentRequirements` model. Its `accepts` list
+gives the amount (`maxAmountRequired`), `asset`, `payTo` and `network`.
+It moves nothing and calls no facilitator. It is a stub (`mode: "stub"`) and returns no quote reference.
+
+Treat any later transfer as a separate simulation: a mock transfer can carry a reference the
+caller chooses in `merchantReference`, but that does not pay the stub quote.
+Event and ledger inspection (`simulations.events`, `simulations.ledger.verify()`) are SDK mock controls, not MCP tools.
+
+The current `agent-payment` blueprint from `get_journey_blueprint` still
+describes a quote-and-pay sequence and asks for a quoted reference in
+`merchantReference`. The stub has no such reference. Use the
+[x402 quote walkthrough](skills/x402-quote-walkthrough.md) instead.
+
+Expected results:
 
 ```text
-1. quote_x402_payment            -> the payment_required envelope
-2. create_fiat_transfer          -> carry the quote's reference in
-   (or create_crypto_transfer)      merchantReference
-3. list_transfers / activity UI  -> the transfer renders like ANY transfer
-4. simulations.events / console  -> the event trail attributes the session
-5. simulations.ledger.verify()   -> the books still balance; the debit is
-                                    visible on the payer's balance
+list_accounts                         -> count: 7 seeded accounts
+create_party with VENLY_ENV=staging   -> refused: writes run only in the mock sandbox
+quote_x402_payment                    -> mode: "stub", no funds move
 ```
 
 No agent badge on the activity row **by design** – the ledger contract has no
@@ -169,8 +188,8 @@ to `components.json`, then `npx shadcn@latest add @venlyfinance/receive`. The MC
 what a registry cannot:
 
 - `get_journey_blueprint` – screen inventory and required states for seventeen
-  money-product journeys (including `agent-payment`, the runnable x402
-  sequence above), plus a machine-readable `runtime_contract` containing
+  money-product journeys (including `agent-payment`, which needs the
+  x402 caveat above), plus a machine-readable `runtime_contract` containing
   exact package versions, qualified hooks, provider setup, forbidden patterns,
   install commands and completion checks.
 - `verify_runtime_contract` – deterministic runtime-contract checks over supplied
@@ -349,12 +368,15 @@ over [`@venlyfinance/sdk`](../), behind your own review-and-confirm ceremony.
 ## x402 position
 
 The machine-to-machine agent-payments rail is consolidating on x402 (Cloudflare
-plus the Coinbase x402 Foundation; MCP tools return HTTP 402). Venly's stance,
+plus the Coinbase x402 Foundation). Venly's stance,
 in the two authority models above: business-judgment decisions stay
 maker/checker (the agent prepares, the human's click is the mutation), while
 x402 is delegated payment authority – the payer's own pre-authorized spend.
-This ship makes the quote-and-pay sequence runnable in the mock sandbox and
-documents it as the `agent-payment` journey blueprint. It does not ship a
+In the mock sandbox, `quote_x402_payment` returns an HTTP-402-shaped JSON
+stub (`mode: "stub"`). It returns no quote reference, executes no payment and
+moves no funds. The `agent-payment` journey blueprint still describes an
+earlier quote-and-pay sequence that this tool does not support; see
+[x402 tools](#3-x402-tools-the-agent-payment-rail). This server does not ship a
 production x402 settlement engine; that needs a facilitator decision and live
 rails, and per the sandbox boundary it would live in your own integration,
 not this server.
@@ -395,7 +417,7 @@ settlement-mcp/
     tools/
       read-tools.ts       tier 1
       write-tools.ts      tier 2 (fail closed)
-      x402-tools.ts       tier 3 (quote + sandbox settle; live settlement stays outside this server)
+      x402-tools.ts       tier 3 (stub quote only; executes no payment and moves no funds)
   skills/
     reconcile-by-reference-code.md
     four-eyes-approval.md
